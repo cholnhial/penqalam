@@ -94,3 +94,20 @@ export function isbnFromBarcode(code: string): string | null {
   for (let i = 0; i < 12; i++) sum += Number(code[i]) * (i % 2 ? 3 : 1)
   return (10 - (sum % 10)) % 10 === Number(code[12]) ? code : null
 }
+
+/**
+ * An ISBN typed by the user (ISBN-10 or -13, hyphens and spaces allowed) as ISBN-13, or null.
+ * Mirrors catalog.NormalizeISBN on the server.
+ */
+export function parseISBN(raw: string): string | null {
+  const s = raw.replace(/[\s-]/g, '').toUpperCase()
+  if (/^\d{13}$/.test(s)) return isbnFromBarcode(s)
+  if (!/^\d{9}[\dX]$/.test(s)) return null
+  let sum = 0
+  for (let i = 0; i < 10; i++) sum += (s[i] === 'X' ? 10 : Number(s[i])) * (10 - i)
+  if (sum % 11 !== 0) return null
+  const body = '978' + s.slice(0, 9)
+  let t = 0
+  for (let i = 0; i < 12; i++) t += Number(body[i]) * (i % 2 ? 3 : 1)
+  return body + ((10 - (t % 10)) % 10)
+}
