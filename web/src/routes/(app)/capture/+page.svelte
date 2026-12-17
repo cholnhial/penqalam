@@ -1,8 +1,9 @@
 <script lang="ts">
-  // Capture (preview): photograph a page, clean it up and read it on the phone, then drag
-  // across the words to select passages. Nothing is saved yet; this stage is for judging the
-  // reading on real books. The photo never leaves the device.
+  // Capture (preview): photograph a page; it's cleaned up and read on the phone, then shown as
+  // text to highlight like an e-reader. Nothing is saved yet; this stage is for judging the
+  // reading and the highlighting on real books. The photo never leaves the device.
   import { onDestroy } from 'svelte'
+  import { page as route } from '$app/state'
   import Camera from '@lucide/svelte/icons/camera'
   import ImageIcon from '@lucide/svelte/icons/image'
   import X from '@lucide/svelte/icons/x'
@@ -13,26 +14,31 @@
   import RotateCw from '@lucide/svelte/icons/rotate-cw'
   import FlaskConical from '@lucide/svelte/icons/flask-conical'
   import { Button } from '$lib/components/ui/button'
-  import PageView from '$lib/components/PageView.svelte'
-  import { centre, cleanPage, decode, direction, ocrImage, rotate, toPhoto, type Photo } from '$lib/capture/image'
+  import BookCover from '$lib/components/BookCover.svelte'
+  import PageText from '$lib/components/PageText.svelte'
+  import { byline, getBook, type Book } from '$lib/books'
+  import { centre, cleanPage, decode, direction, keepColumn, ocrImage, rotate, toPhoto, type Photo } from '$lib/capture/image'
   import { confidence, ocrReady, readPage, type Progress } from '$lib/capture/ocr'
+  import { tidy } from '$lib/capture/layout'
   import { makePassage, passageText } from '$lib/capture/text'
   import type { Passage, Word } from '$lib/capture/types'
   import { cn } from '$lib/utils'
 
   type Phase = 'empty' | 'working' | 'done' | 'error'
+  type Turn = 0 | 90 | 180 | 270
   let phase = $state<Phase>('empty')
   let status = $state('')
   let progress = $state(0)
   let errorMessage = $state('')
 
   let photo = $state<Photo | null>(null)
+  /** The upright, cleaned page before trimming to the text: where Rotate starts from. */
+  let base: HTMLCanvasElement | null = null
   let words = $state<Word[]>([])
   let passages = $state<Passage[]>([])
-  let selectedId = $state<string | null>(null)
-  let copiedId = $state<string | null>(null)
-  let showAll = $state(false)
+  let view = $state<'text' | 'photo'>('text')
   let zoom = $state(1)
+  let copiedId = $state<string | null>(null)
   let stats = $state<{
     ocr: number
     clean: number
@@ -40,8 +46,20 @@
     conf: number
     firstRun: boolean
     cropped: boolean
-    turned: 0 | 90 | 180 | 270
+    trimmed: boolean
+    turned: Turn
   } | null>(null)
+
+  // The book the page is from (Capture a page, on a book's screen).
+  let book = $state<Book | null>(null)
+  $effect(() => {
+    const id = Number(route.url.searchParams.get('book'))
+    if (!id) return void (book = null)
+    getBook(id).then(
+      (b) => (book = b),
+      () => (book = null),
+    )
+  })
 
   let cameraInput = $state<HTMLInputElement | null>(null)
   let galleryInput = $state<HTMLInputElement | null>(null)
@@ -63,8 +81,6 @@
       progress = 0.3 + p.progress * 0.65
     }
   }
-
-  type Turn = 0 | 90 | 180 | 270
 
   async function chosen(input: HTMLInputElement | null) {
     const file = input?.files?.[0]
@@ -96,10 +112,10 @@
     }
   }
 
-  /** Turns the current photo a quarter turn clockwise and reads it again. */
+  /** Turns the page a quarter turn clockwise and reads it again. */
   async function rotateQuarter() {
-    if (!photo) return
-    const before = photo.canvas
+    if (!base) return
+    const before = base
     const prev = stats
     const mine = begin()
     try {
@@ -116,8 +132,8 @@
     photo = null
     words = []
     passages = []
-    selectedId = null
     stats = null
+    view = 'text'
     phase = 'working'
     status = 'Preparing the photo…'
     progress = 0
@@ -131,41 +147,44 @@
     phase = 'error'
   }
 
-  async function analyse(mine: number, canvas: HTMLCanvasElement, info: { cropped: boolean; turned: Turn; clean: number; tryFlip: boolean }) {
-    let p = await toPhoto(canvas)
-    if (mine !== run) return URL.revokeObjectURL(p.url)
-    photo = p
-    await tickFrame()
+  async function analyse(mine: number, upright: HTMLCanvasElement, info: { cropped: boolean; turned: Turn; clean: number; tryFlip: boolean }) {
+    let turned = info.turned
+    let page = upright
+    let text = keepColumn(page)
     const firstRun = !ocrReady()
     status = firstRun ? 'Starting the text reader…' : 'Reading the page…'
+    await tickFrame()
     const t0 = performance.now()
-    let page = await readPage(ocrImage(p.canvas), onProgress)
-    let turned = info.turned
-    if (info.tryFlip && page.conf < 50 && mine === run) {
+    let read = await readPage(ocrImage(text.canvas), onProgress)
+    if (info.tryFlip && read.conf < 50 && mine === run) {
       // Very little made sense: perhaps the photo is upside down.
       status = 'Trying the page the other way up…'
-      const flipped = rotate(p.canvas, 180)
-      const again = await readPage(ocrImage(flipped), onProgress)
-      if (mine !== run) return
-      if (again.conf > page.conf + 10) {
-        URL.revokeObjectURL(p.url)
-        p = await toPhoto(flipped)
-        photo = p
-        page = again
+      const flipped = rotate(page, 180)
+      const flippedText = keepColumn(flipped)
+      const again = await readPage(ocrImage(flippedText.canvas), onProgress)
+      if (again.conf > read.conf + 10) {
+        page = flipped
+        text = flippedText
+        read = again
         turned = ((turned + 180) % 360) as Turn
       }
     }
     const t1 = performance.now()
     if (mine !== run) return
-    words = page.words
+    const p = await toPhoto(text.canvas)
+    if (mine !== run) return URL.revokeObjectURL(p.url)
+    base = page
+    photo = p
+    words = tidy(read).words
     passages = []
     stats = {
       ocr: t1 - t0,
       clean: info.clean,
-      words: page.words.length,
-      conf: page.conf,
+      words: words.length,
+      conf: read.conf,
       firstRun,
       cropped: info.cropped,
+      trimmed: text.trimmed,
       turned,
     }
     phase = 'done'
@@ -178,10 +197,10 @@
     phase = 'empty'
   }
 
-  // --- adjusting ---
+  // --- highlights ---
 
-  /** A new selection; any passages it touches are merged into it, like extending a selection. */
-  function create(a: number, b: number) {
+  /** A new highlight; any it touches are merged into it. */
+  function highlight(a: number, b: number) {
     let start = Math.min(a, b)
     let end = Math.max(a, b)
     const keep: Passage[] = []
@@ -192,20 +211,17 @@
         end = Math.max(end, p.end)
       }
     }
-    const p = makePassage(words, start, end)
-    passages = [...keep, p].sort((x, y) => x.start - y.start)
-    selectedId = p.id
+    passages = [...keep, makePassage(words, start, end)].sort((x, y) => x.start - y.start)
   }
 
-  function moveHandle(id: string, which: 'start' | 'end', i: number) {
-    passages = passages.map((p) => {
-      if (p.id !== id) return p
-      let start = which === 'start' ? i : p.start
-      let end = which === 'end' ? i : p.end
-      if (start > end) [start, end] = [end, start]
-      if (start === p.start && end === p.end) return p
-      return { ...p, start, end, ...passageText(words, start, end), edited: false }
-    })
+  function update(id: string, start: number, end: number) {
+    passages = passages.map((p) =>
+      p.id !== id || (p.start === start && p.end === end) ? p : { ...p, start, end, ...passageText(words, start, end), edited: false },
+    )
+  }
+
+  function remove(id: string) {
+    passages = passages.filter((p) => p.id !== id)
   }
 
   async function copy(p: Passage) {
@@ -218,12 +234,22 @@
     }
   }
 
-  function remove(id: string) {
-    passages = passages.filter((p) => p.id !== id)
-    if (selectedId === id) selectedId = null
-  }
-
   const secs = (ms: number) => (ms / 1000).toFixed(1) + ' s'
+  const statsLine = $derived(
+    stats
+      ? [
+          `Read in ${secs(stats.ocr)}${stats.firstRun ? ' (first run)' : ''}`,
+          `${stats.words} words`,
+          `${Math.round(stats.conf)}% sure`,
+          stats.cropped ? 'cropped to the page' : '',
+          stats.trimmed ? 'text beside the page removed' : '',
+          stats.turned ? `turned ${stats.turned}°` : '',
+          stats.clean ? `cleaned up in ${secs(stats.clean)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '',
+  )
 </script>
 
 <svelte:head><title>Capture · Penqalam</title></svelte:head>
@@ -240,6 +266,16 @@
   {/if}
 </header>
 
+{#if book}
+  <a href="/books/{book.id}" class="mt-3 flex items-center gap-3 rounded-lg border bg-card p-2 pr-4 hover:bg-muted" data-testid="capture-book">
+    <BookCover {book} size="S" class="w-9 shrink-0" />
+    <span class="min-w-0">
+      <span class="block truncate font-serif text-base font-medium">{book.title}</span>
+      {#if book.authors.length}<span class="block truncate text-sm text-muted-foreground">{byline(book.authors)}</span>{/if}
+    </span>
+  </a>
+{/if}
+
 <p class="mt-3 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
   <FlaskConical class="mt-0.5 size-4 shrink-0" />
   <span>Preview: Capture is being tested. It reads the page on your phone, and nothing is saved yet.</span>
@@ -250,61 +286,46 @@
     <div class="grid size-16 place-items-center rounded-2xl bg-muted text-muted-foreground"><Camera class="size-7" /></div>
     <h2 class="mt-6 font-serif text-2xl font-medium">Photograph a page</h2>
     <p class="mt-2 text-muted-foreground">
-      Penqalam reads the page, then you drag across the words to pick out the passages you want.
-      Lay the page flat and use good light.
+      Penqalam turns the page into text, then you highlight the passages you want. Lay the page flat and use good light.
     </p>
     <div class="mt-6 grid w-full gap-2">
       <Button class="h-11 text-base" onclick={() => cameraInput?.click()}><Camera class="size-4" /> Take a photo</Button>
       <Button variant="outline" class="h-11 text-base" onclick={() => galleryInput?.click()}><ImageIcon class="size-4" /> Choose a photo</Button>
     </div>
   </div>
-{:else}
-  {#if phase === 'working'}
-    <div class="mt-4" role="status" aria-live="polite">
-      <div class="h-1 overflow-hidden rounded-full bg-muted">
-        <div class="h-full rounded-full bg-primary transition-[width] duration-300" style:width="{Math.round(progress * 100)}%"></div>
-      </div>
-      <p class="mt-2 text-sm text-muted-foreground">{status}</p>
+{:else if phase === 'working'}
+  <div class="mt-6" role="status" aria-live="polite">
+    <div class="h-1 overflow-hidden rounded-full bg-muted">
+      <div class="h-full rounded-full bg-primary transition-[width] duration-300" style:width="{Math.round(progress * 100)}%"></div>
     </div>
-  {:else if phase === 'error'}
-    <div class="mt-4 rounded-lg border border-destructive/40 p-4" role="alert">
-      <p>{errorMessage}</p>
-      <div class="mt-3 flex gap-2">
-        <Button onclick={() => cameraInput?.click()}>Take a photo</Button>
-        <Button variant="outline" onclick={reset}>Start over</Button>
-      </div>
+    <p class="mt-2 text-sm text-muted-foreground">{status}</p>
+  </div>
+{:else if phase === 'error'}
+  <div class="mt-6 rounded-lg border border-destructive/40 p-4" role="alert">
+    <p>{errorMessage}</p>
+    <div class="mt-3 flex gap-2">
+      <Button onclick={() => cameraInput?.click()}>Take a photo</Button>
+      <Button variant="outline" onclick={reset}>Start over</Button>
     </div>
-  {:else if phase === 'done' && stats}
-    <p class="mt-4 text-sm text-muted-foreground" data-testid="capture-stats">
-      Read in {secs(stats.ocr)}{stats.firstRun ? ' (first run, includes starting the reader)' : ''} · {stats.words} words ·
-      confidence {Math.round(stats.conf)}% · Tesseract 7
-    </p>
-    <p class="mt-1 text-sm text-muted-foreground" data-testid="capture-cleanup">
-      {[
-        stats.cropped ? 'Cropped to the page' : 'Page fills the photo',
-        stats.turned ? `turned ${stats.turned}°` : 'upright',
-        stats.clean ? `cleaned up in ${secs(stats.clean)}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ')}
-    </p>
-  {/if}
-
-  {#if photo}
-    <div class="mt-4 flex items-center justify-between gap-2">
-      {#if phase === 'done'}
-        <label class="flex items-center gap-2 text-sm">
-          <input type="checkbox" class="size-4 accent-primary" bind:checked={showAll} /> Show all text
-        </label>
-      {:else}
-        <span></span>
-      {/if}
+  </div>
+{:else if phase === 'done' && photo}
+  <div class="mt-4 flex items-center justify-between gap-2">
+    <div class="inline-flex rounded-lg bg-muted p-0.5 text-sm" role="tablist" aria-label="Show">
+      {#each [{ v: 'text' as const, label: 'Text' }, { v: 'photo' as const, label: 'Photo' }] as t (t.v)}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === t.v}
+          class={cn('h-9 rounded-md px-4 font-medium', view === t.v ? 'bg-background shadow-sm' : 'text-muted-foreground')}
+          onclick={() => (view = t.v)}>{t.label}</button
+        >
+      {/each}
+    </div>
+    {#if view === 'photo'}
       <div class="flex shrink-0 items-center gap-1">
-        {#if phase === 'done'}
-          <Button variant="ghost" size="icon" class="size-9" aria-label="Rotate the page" title="Rotate the page" onclick={rotateQuarter}>
-            <RotateCw class="size-4" />
-          </Button>
-        {/if}
+        <Button variant="ghost" size="icon" class="size-9" aria-label="Rotate the page" title="Rotate the page" onclick={rotateQuarter}>
+          <RotateCw class="size-4" />
+        </Button>
         <Button variant="ghost" size="icon" class="size-9" aria-label="Zoom out" disabled={zoom <= 1} onclick={() => (zoom = Math.max(1, zoom - 0.5))}>
           <ZoomOut class="size-4" />
         </Button>
@@ -312,73 +333,64 @@
           <ZoomIn class="size-4" />
         </Button>
       </div>
-    </div>
-    {#if phase === 'done'}
-      <p class="mt-1 text-sm text-muted-foreground" aria-live="polite">
-        {words.length === 0
-          ? 'No text found on this photo. Try rotating it, or take a closer photo in good light.'
-          : 'Drag across the words to select a passage. Tap a passage to adjust its ends. Two fingers move around.'}
-      </p>
     {/if}
+  </div>
+
+  {#if view === 'text'}
+    {#if words.length === 0}
+      <p class="mt-6 text-muted-foreground">
+        No text found on this photo. Try <button type="button" class="underline" onclick={() => (view = 'photo')}>rotating it</button>, or take a closer
+        photo in good light.
+      </p>
+    {:else}
+      <p class="mt-3 text-sm text-muted-foreground">
+        <span class="pointer-fine:hidden">Long-press a word to start a highlight, then drag the marks to its ends.</span>
+        <span class="hidden pointer-fine:inline">Drag across words, or click one, to start a highlight. Drag the marks to adjust it.</span>
+      </p>
+      <article class="mt-3 rounded-lg border bg-card px-5 py-6 sm:px-8" data-testid="capture-text">
+        <PageText {words} {passages} onhighlight={highlight} onupdate={update} onremove={remove} />
+      </article>
+    {/if}
+  {:else}
     <div class="mt-2 max-h-[75dvh] overflow-auto rounded-lg border bg-muted">
-      <div style:width="{zoom * 100}%" class={cn(phase === 'working' && 'opacity-70')}>
-        <PageView
-          src={photo.url}
-          width={photo.width}
-          height={photo.height}
-          {words}
-          {passages}
-          {showAll}
-          {selectedId}
-          onselect={(id) => (selectedId = id)}
-          oncreate={create}
-          onhandle={moveHandle}
-        />
+      <div style:width="{zoom * 100}%">
+        <img src={photo.url} alt="The photographed page" class="block h-auto w-full" />
       </div>
     </div>
   {/if}
 
-  {#if phase === 'done'}
-    <section class="mt-6" aria-labelledby="found">
-      <h2 id="found" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-        Selected passages{passages.length ? ` · ${passages.length}` : ''}
-      </h2>
-      {#if passages.length === 0}
-        <p class="mt-3 text-muted-foreground">
-          Drag across the words on the photo to select a passage.
-        </p>
-      {/if}
-      <ul class="mt-3 grid gap-3">
-        {#each passages as p (p.id)}
-          <li
-            class={cn('rounded-lg border bg-card p-3 transition-colors', p.id === selectedId && 'border-primary ring-2 ring-primary/30')}
-            data-testid="passage"
-          >
-            <div class="flex items-center gap-2 text-xs text-muted-foreground">
-              <span class="inline-block size-3 rounded-full bg-[var(--pen)]"></span>
-              <button type="button" class="font-medium hover:text-foreground" onclick={() => (selectedId = p.id === selectedId ? null : p.id)}>
-                {p.id === selectedId ? 'Adjusting on the photo' : 'Show on the photo'}
-              </button>
-              <span>· {Math.round(p.conf)}% sure{p.edited ? ' · edited' : ''}</span>
-              <Button variant="ghost" size="icon" class="ml-auto size-8" aria-label="Copy passage" onclick={() => copy(p)}>
-                {#if copiedId === p.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
-              </Button>
-              <Button variant="ghost" size="icon" class="size-8" aria-label="Remove passage" onclick={() => remove(p.id)}>
-                <X class="size-4" />
-              </Button>
-            </div>
-            <textarea
-              class="mt-1 field-sizing-content min-h-12 w-full resize-none rounded-md bg-transparent p-1 font-serif text-lg leading-snug focus:ring-2 focus:ring-ring/50 focus:outline-none"
-              aria-label="Passage text"
-              value={p.text}
-              oninput={(e) => {
-                const text = (e.currentTarget as HTMLTextAreaElement).value
-                passages = passages.map((q) => (q.id === p.id ? { ...q, text, edited: true } : q))
-              }}
-            ></textarea>
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
+  <p class="mt-3 text-xs text-muted-foreground" data-testid="capture-stats">{statsLine} · Tesseract 7</p>
+
+  <section class="mt-6" aria-labelledby="highlights">
+    <h2 id="highlights" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+      Highlights{passages.length ? ` · ${passages.length}` : ''}
+    </h2>
+    {#if passages.length === 0}
+      <p class="mt-3 text-muted-foreground">Nothing highlighted yet.</p>
+    {/if}
+    <ul class="mt-3 grid gap-3">
+      {#each passages as p (p.id)}
+        <li class="rounded-lg border border-l-4 border-l-hl-yellow bg-card p-3" data-testid="passage">
+          <div class="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>{Math.round(p.conf)}% sure{p.edited ? ' · edited' : ''}</span>
+            <Button variant="ghost" size="icon" class="ml-auto size-8" aria-label="Copy highlight" onclick={() => copy(p)}>
+              {#if copiedId === p.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
+            </Button>
+            <Button variant="ghost" size="icon" class="size-8" aria-label="Remove highlight" onclick={() => remove(p.id)}>
+              <X class="size-4" />
+            </Button>
+          </div>
+          <textarea
+            class="mt-1 field-sizing-content min-h-12 w-full resize-none rounded-md bg-transparent p-1 font-serif text-lg leading-snug focus:ring-2 focus:ring-ring/50 focus:outline-none"
+            aria-label="Highlight text"
+            value={p.text}
+            oninput={(e) => {
+              const text = (e.currentTarget as HTMLTextAreaElement).value
+              passages = passages.map((q) => (q.id === p.id ? { ...q, text, edited: true } : q))
+            }}
+          ></textarea>
+        </li>
+      {/each}
+    </ul>
+  </section>
 {/if}

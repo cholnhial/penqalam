@@ -75,11 +75,11 @@ API (`/api/…`, signed in): `GET catalog/search?q=`, `GET catalog/isbn/{isbn}`,
 `POST books/{id}/refresh`, `DELETE books/{id}`. `503 catalog_unavailable` means every catalog failed.
 
 ## Capture (preview)
-`/capture` photographs a page, cleans it up (crops to the page, evens out the light, turns it upright) and reads it **on the device**.
-The reader then drags across the words to select passages. It uses Tesseract.js for OCR; the image and selection code is in `web/src/lib/capture/`, unit-tested with Vitest (`npm test`).
+`/capture` photographs a page, cleans it up (crops to the page and its text column, evens out the light, turns it upright) and reads it **on the device**.
+The page is shown as text and highlighted like an e-reader: long-press a word, drag the two marks, **Highlight**. It uses Tesseract.js for OCR; the image, layout and text code is in `web/src/lib/capture/` (unit-tested with Vitest, `npm test`) and the reading view in `web/src/lib/components/PageText.svelte`.
 The OCR engine and English model are copied from `node_modules` into `web/static/ocr/<versions>/` at build time (`web/ocr.config.js`).
 They are served by Penqalam with permanent caching; nothing is fetched from a CDN, and the photo is not uploaded.
-Nothing is saved yet: this stage is for judging the reading on real books.
+Nothing is saved yet: this stage is for judging the reading and highlighting on real books.
 
 ## Backups
 `penqalam backup` writes a consistent snapshot of the database (`VACUUM INTO`, safe while the

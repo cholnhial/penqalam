@@ -1,14 +1,24 @@
 // Getting a photo ready: decode it (honouring EXIF rotation) at a size OCR handles well on a
 // phone, crop it to the page and blank out what's around it, even out the light, and turn it
 // upright. Also the grey copy OCR reads, in which highlighter colours turn to white.
-import { findPage, flatten, textDirection, thumbnail, type Img } from './clean'
+import { edgeAt, findPage, flatten, textColumn, textDirection, thumbnail, type Img } from './clean'
 import { paperColour } from './paper'
 
 /** Long edge of the working image. Enough for book text; small enough for a mid-range phone. */
 export const WORK_SIZE = 2200
+/** At most this much enlargement for small photos. */
+const UPSCALE = 2
+/**
+ * Contrast for OCR: brightness 200 and up becomes white (the cleaned paper sits near 245, and
+ * text showing through from the other side is light grey), 120 and below black. Measured on a
+ * real photo: without it, a rounding-sized change in the input moved Tesseract between 93% and
+ * 89% and garbled lines; with it, the read is stable.
+ */
+const PAPER_LEVEL = 200
+const INK_LEVEL = 120
 
 export type Photo = {
-  /** The cleaned colour image, for finding highlights. */
+  /** The cleaned colour image. */
   canvas: HTMLCanvasElement
   width: number
   height: number
@@ -32,7 +42,8 @@ const asImg = (d: ImageData): Img => ({ data: d.data, width: d.width, height: d.
 export async function decode(file: Blob): Promise<HTMLCanvasElement> {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
   try {
-    const scale = Math.min(1, WORK_SIZE / Math.max(bitmap.width, bitmap.height))
+    // Small photos (a shared or screenshotted page) are enlarged: OCR reads small type poorly.
+    const scale = Math.min(UPSCALE, WORK_SIZE / Math.max(bitmap.width, bitmap.height))
     const c = canvasOf(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale))
     const ctx = ctx2d(c)
     ctx.imageSmoothingQuality = 'high'
@@ -52,9 +63,7 @@ export function cleanPage(src: HTMLCanvasElement): { canvas: HTMLCanvasElement; 
   const page = findPage(thumbnail(asImg(full), 360))
   if (!page) {
     flatten(asImg(full))
-    const c = canvasOf(src.width, src.height)
-    ctx2d(c).putImageData(full, 0, 0)
-    return { canvas: c, cropped: false }
+    return { canvas: toCanvas(full), cropped: false }
   }
   const s = page.scale
   const x0 = Math.max(0, (page.box.x0 - 1) * s)
@@ -76,9 +85,47 @@ export function cleanPage(src: HTMLCanvasElement): { canvas: HTMLCanvasElement; 
     }
   }
   flatten(asImg(out))
-  const c = canvasOf(out.width, out.height)
-  ctx2d(c).putImageData(out, 0, 0)
-  return { canvas: c, cropped: true }
+  return { canvas: toCanvas(out), cropped: true }
+}
+
+function toCanvas(img: ImageData): HTMLCanvasElement {
+  const c = canvasOf(img.width, img.height)
+  ctx2d(c).putImageData(img, 0, 0)
+  return c
+}
+
+/**
+ * Paints out stray text beside the page's body text (the facing page's line ends, marks along
+ * the edge) and crops to the body text, so OCR doesn't mix them into the page's lines. Run it
+ * on the upright page. Returns the same canvas when there's nothing to remove.
+ */
+export function keepColumn(src: HTMLCanvasElement): { canvas: HTMLCanvasElement; trimmed: boolean } {
+  const img = pixels(src)
+  const col = textColumn(asImg(img))
+  if (!col) return { canvas: src, trimmed: false }
+  const { width: W, height: H, data: d } = img
+  const paper = paperColour(d, W, H)
+  let minL = W
+  let maxR = 0
+  for (let y = 0; y < H; y++) {
+    const l = Math.max(0, Math.floor(edgeAt(col.left, y)))
+    const r = Math.min(W - 1, Math.ceil(edgeAt(col.right, y)))
+    minL = Math.min(minL, l)
+    maxR = Math.max(maxR, r)
+    for (let x = 0; x < W; x++) {
+      if (x >= l && x <= r) continue
+      const o = (y * W + x) * 4
+      d[o] = paper.r
+      d[o + 1] = paper.g
+      d[o + 2] = paper.b
+    }
+  }
+  const tmp = canvasOf(W, H)
+  ctx2d(tmp).putImageData(img, 0, 0)
+  const w = Math.max(1, maxR - minL + 1)
+  const c = canvasOf(w, H)
+  ctx2d(c).drawImage(tmp, minL, 0, w, H, 0, 0, w, H)
+  return { canvas: c, trimmed: true }
 }
 
 /** Do the lines of text run across the image or down it? */
@@ -116,13 +163,14 @@ export async function toPhoto(canvas: HTMLCanvasElement): Promise<Photo> {
 /**
  * The grey image OCR reads: each pixel becomes its brightest channel. Black ink stays dark, but
  * every highlighter colour (yellow, pink, green, blue, orange) is bright in at least one channel,
- * so highlighted words read as black on white instead of black on colour.
+ * so highlighted words read as black on white instead of black on colour. The contrast is
+ * then stretched (see PAPER_LEVEL).
  */
 export function ocrImage(src: HTMLCanvasElement): HTMLCanvasElement {
   const data = pixels(src)
   const px = data.data
   for (let o = 0; o < px.length; o += 4) {
-    const v = Math.max(px[o], px[o + 1], px[o + 2])
+    const v = ((Math.max(px[o], px[o + 1], px[o + 2]) - INK_LEVEL) * 255) / (PAPER_LEVEL - INK_LEVEL)
     px[o] = px[o + 1] = px[o + 2] = v
   }
   const out = canvasOf(src.width, src.height)

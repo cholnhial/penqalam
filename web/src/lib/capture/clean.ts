@@ -156,23 +156,162 @@ export function findPage(t: Thumb): PageRegion | null {
       if (y > colMax[x]) colMax[x] = y
     }
   }
-  const mask = new Uint8Array(w * h)
+  let mask = new Uint8Array(w * h)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (x >= rowMin[y] && x <= rowMax[y] && y >= colMin[x] && y <= colMax[x]) mask[y * w + x] = 1
+    }
+  }
+  // Pull the edge in a little: the thumbnail's pixels are coarse, and a pixel only partly on
+  // the page would leave a dark step along the edge (the page's margin is blank anyway).
+  for (let k = 0; k < 2; k++) mask = erode(mask, w, h)
   const box = { x0: w, y0: h, x1: -1, y1: -1 }
   let area = 0
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (x >= rowMin[y] && x <= rowMax[y] && y >= colMin[x] && y <= colMax[x]) {
-        mask[y * w + x] = 1
-        area++
-        if (x < box.x0) box.x0 = x
-        if (x > box.x1) box.x1 = x
-        if (y < box.y0) box.y0 = y
-        if (y > box.y1) box.y1 = y
-      }
+      if (!mask[y * w + x]) continue
+      area++
+      if (x < box.x0) box.x0 = x
+      if (x > box.x1) box.x1 = x
+      if (y < box.y0) box.y0 = y
+      if (y > box.y1) box.y1 = y
     }
   }
+  if (area === 0) return null
   if (area > w * h * 0.94) return null // the page already fills the photo
   return { mask, w, h, scale: t.scale, box }
+}
+
+function erode(m: Uint8Array, w: number, h: number): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(w * h)
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x
+      out[i] = m[i] & m[i - 1] & m[i + 1] & m[i - w] & m[i + w]
+    }
+  }
+  return out
+}
+
+/** Straight line x = a + b·y. */
+export type Edge = { a: number; b: number }
+export const edgeAt = (e: Edge, y: number) => e.a + e.b * y
+
+/** Where the page's body text sits: its left and right edges, which may slant in a photo. */
+export type Column = { left: Edge; right: Edge }
+
+const INK = 150
+
+function fitLine(pts: [number, number][]): Edge {
+  if (pts.length === 1) return { a: pts[0][1], b: 0 }
+  let sy = 0, sx = 0, syy = 0, sxy = 0
+  for (const [y, x] of pts) {
+    sy += y
+    sx += x
+    syy += y * y
+    sxy += x * y
+  }
+  const n = pts.length
+  const d = n * syy - sy * sy
+  if (Math.abs(d) < 1e-9) return { a: sx / n, b: 0 }
+  const b = (n * sxy - sx * sy) / d
+  return { a: (sx - b * sy) / n, b }
+}
+
+/**
+ * Finds the column of body text, and whether there is stray text beside it: the edge of the
+ * facing page, or marks along the photo's edge. Works on the cleaned page, where the paper is
+ * near white. Lines of text are found in horizontal bands; within a band, ink closer together
+ * than a wide gap counts as one run, and the band's main run is the one with the most ink. The
+ * column's edges are straight lines fitted through the full-width bands, so a page photographed
+ * at a slant is followed. Returns null when there's nothing beside the column to remove.
+ */
+export function textColumn(img: Img): Column | null {
+  const { data, width: W, height: H } = img
+  const step = Math.max(1, Math.round(Math.max(W, H) / 600))
+  const gw = Math.floor(W / step)
+  const gh = Math.floor(H / step)
+  if (gw < 20 || gh < 20) return null
+  // Ink cells: the darkest "brightest channel" in each cell, so highlighter isn't ink.
+  const ink = new Uint8Array(gw * gh)
+  for (let gy = 0; gy < gh; gy++) {
+    for (let gx = 0; gx < gw; gx++) {
+      let dark = 255
+      for (let y = gy * step; y < (gy + 1) * step; y++) {
+        for (let x = gx * step; x < (gx + 1) * step; x++) {
+          const o = (y * W + x) * 4
+          const v = Math.max(data[o], data[o + 1], data[o + 2])
+          if (v < dark) dark = v
+        }
+      }
+      ink[gy * gw + gx] = dark < INK ? 1 : 0
+    }
+  }
+
+  const gap = Math.max(3, Math.round(gw * 0.035))
+  const bandH = Math.max(6, Math.round(gh * 0.05))
+  type Run = { a: number; b: number; ink: number }
+  const bands: { y: number; main: Run; runs: Run[] }[] = []
+  const cols = new Int32Array(gw)
+  for (let y0 = 0; y0 < gh; y0 += bandH) {
+    const y1 = Math.min(gh, y0 + bandH)
+    cols.fill(0)
+    for (let y = y0; y < y1; y++) for (let x = 0; x < gw; x++) cols[x] += ink[y * gw + x]
+    const runs: Run[] = []
+    let cur: Run | null = null
+    let blank = 0
+    for (let x = 0; x < gw; x++) {
+      if (cols[x] > 0) {
+        if (cur && blank <= gap) {
+          cur.b = x
+          cur.ink += cols[x]
+        } else {
+          cur = { a: x, b: x, ink: cols[x] }
+          runs.push(cur)
+        }
+        blank = 0
+      } else blank++
+    }
+    if (!runs.length) continue
+    const main = runs.reduce((m, r) => (r.ink > m.ink ? r : m))
+    bands.push({ y: (y0 + y1) / 2, main, runs })
+  }
+  if (!bands.length) return null
+
+  // The body text: bands whose main run is nearly as wide as the widest.
+  const widest = Math.max(...bands.map((b) => b.main.b - b.main.a))
+  if (widest < gw * 0.3) return null
+  const body = bands.filter((b) => b.main.b - b.main.a >= widest * 0.75)
+  const left = fitLine(body.map((b) => [b.y, b.main.a]))
+  const right = fitLine(body.map((b) => [b.y, b.main.b]))
+  // Room for indents, a hanging word or a page number: how far any band's main run reaches
+  // past the fitted edges (up to a limit), plus a margin.
+  const margin = gw * 0.02
+  const cap = gw * 0.06
+  let outL = 0
+  let outR = 0
+  for (const b of body) {
+    outL = Math.max(outL, Math.min(cap, edgeAt(left, b.y) - b.main.a))
+    outR = Math.max(outR, Math.min(cap, b.main.b - edgeAt(right, b.y)))
+  }
+  const l: Edge = { a: left.a - outL - margin, b: left.b }
+  const r: Edge = { a: right.a + outR + margin, b: right.b }
+
+  // Is there anything beside the column? Only narrow strips count as stray: a run as wide as a
+  // third of the column might be a second column or the other page, so then nothing is removed.
+  const colWidth = edgeAt(r, gh / 2) - edgeAt(l, gh / 2)
+  let stray = false
+  for (const b of bands) {
+    for (const run of b.runs) {
+      const outside = run.b < edgeAt(l, b.y) || run.a > edgeAt(r, b.y)
+      if (!outside) continue
+      if (run.b - run.a > colWidth / 3) return null
+      stray = true
+    }
+  }
+  if (!stray) return null
+  const scale = (e: Edge): Edge => ({ a: e.a * step, b: e.b })
+  return { left: scale(l), right: scale(r) }
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { joinWords, makePassage, nearestWord } from './text'
+import { joinWords, makePassage, nearestBox } from './text'
 import { paperColour } from './paper'
 import type { Word } from './types'
 
@@ -29,14 +29,14 @@ describe('makePassage', () => {
   })
 })
 
-describe('nearestWord', () => {
+describe('nearestBox', () => {
   const words = [word(0, 'top', 0, 0), word(1, 'right', 100, 0), word(2, 'below', 0, 1)]
   it('finds the word under or nearest the cursor, preferring the same line', () => {
-    expect(nearestWord(words, 10, 10)?.i).toBe(0) // on it
-    expect(nearestWord(words, 160, 12)?.i).toBe(1) // past the end of the line
-    expect(nearestWord(words, 60, 22)?.i).toBe(0) // between lines but nearer the first
-    expect(nearestWord(words, 20, 45)?.i).toBe(2)
-    expect(nearestWord([], 0, 0)).toBeNull()
+    expect(nearestBox(words.map((w) => w.box), 10, 10)?.i).toBe(0) // on it
+    expect(nearestBox(words.map((w) => w.box), 160, 12)?.i).toBe(1) // past the end of the line
+    expect(nearestBox(words.map((w) => w.box), 60, 22)?.i).toBe(0) // between lines but nearer the first
+    expect(nearestBox(words.map((w) => w.box), 20, 45)?.i).toBe(2)
+    expect(nearestBox([], 0, 0)).toBeNull()
   })
 })
 

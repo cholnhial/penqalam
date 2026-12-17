@@ -1,0 +1,466 @@
+<script lang="ts">
+  // The photographed page as text to read, highlighted like an e-reader: long-press (or tap) a
+  // word to select it, then drag the two marks at the selection's ends; the selection snaps to
+  // whole words. A toolbar over the selection highlights or copies it. Tapping a highlight
+  // selects it again, so its marks can adjust it.
+  import { onDestroy, tick } from 'svelte'
+  import Highlighter from '@lucide/svelte/icons/highlighter'
+  import Copy from '@lucide/svelte/icons/copy'
+  import Check from '@lucide/svelte/icons/check'
+  import Trash from '@lucide/svelte/icons/trash-2'
+  import X from '@lucide/svelte/icons/x'
+  import { tokens } from '$lib/capture/layout'
+  import { nearestBox, passageText } from '$lib/capture/text'
+  import type { Box, Passage, Word } from '$lib/capture/types'
+  import { cn } from '$lib/utils'
+
+  let {
+    words,
+    passages,
+    onhighlight,
+    onupdate,
+    onremove,
+  }: {
+    words: Word[]
+    passages: Passage[]
+    onhighlight: (start: number, end: number) => void
+    onupdate: (id: string, start: number, end: number) => void
+    onremove: (id: string) => void
+  } = $props()
+
+  const paras = $derived(tokens(words))
+  const flat = $derived(paras.flat())
+  /** For each word, the token (shown word) it's part of. */
+  const tokenOf = $derived.by(() => {
+    const m = new Int32Array(words.length)
+    flat.forEach((t, k) => {
+      for (let i = t.start; i <= t.end; i++) m[i] = k
+    })
+    return m
+  })
+  const keyOf = $derived.by(() => {
+    const m = new Map<number, number>()
+    let k = 0
+    for (const p of paras) for (const t of p) m.set(t.start, k++)
+    return m
+  })
+
+  /** The selection, in tokens (inclusive). `id` when it's an existing highlight being adjusted. */
+  type Sel = { a: number; b: number; id: string | null }
+  let sel = $state<Sel | null>(null)
+  let dragging = $state(false)
+  let copied = $state(false)
+
+  // A new page clears the selection.
+  $effect(() => {
+    void words
+    sel = null
+  })
+
+  const words0 = (s: Sel) => ({ start: flat[s.a].start, end: flat[s.b].end })
+  const highlightAt = (k: number) => passages.find((p) => flat[k].start <= p.end && flat[k].end >= p.start)
+  const inSel = (k: number) => !!sel && k >= sel.a && k <= sel.b
+  const inHl = (k: number) => !!highlightAt(k)
+  /** Paint the space after token k too, when the run carries on past it. */
+  const selSpace = (k: number) => !!sel && k >= sel.a && k < sel.b
+  const hlSpace = (k: number) => {
+    const p = highlightAt(k)
+    return !!p && flat[k + 1] !== undefined && flat[k + 1].start <= p.end
+  }
+
+  function select(next: Sel) {
+    sel = next
+    copied = false
+    if (next.id) onupdate(next.id, words0(next).start, words0(next).end)
+  }
+
+  // --- measuring, for the marks and the toolbar ---
+  let root = $state<HTMLDivElement | null>(null)
+  type Rect = { x: number; y: number; w: number; h: number }
+  let ends = $state<{ a: Rect; b: Rect } | null>(null)
+
+  const spanOf = (k: number) => root?.querySelector<HTMLElement>(`[data-k="${k}"]`) ?? null
+  function rectOf(k: number): Rect | null {
+    const el = spanOf(k)
+    if (!el || !root) return null
+    const r = el.getBoundingClientRect()
+    const o = root.getBoundingClientRect()
+    return { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }
+  }
+  async function measure() {
+    await tick()
+    if (!sel) return (ends = null)
+    const a = rectOf(sel.a)
+    const b = rectOf(sel.b)
+    ends = a && b ? { a, b } : null
+  }
+  $effect(() => {
+    void sel
+    void flat
+    measure()
+  })
+  $effect(() => {
+    if (!root) return
+    const ro = new ResizeObserver(() => measure())
+    ro.observe(root)
+    return () => ro.disconnect()
+  })
+
+  /** The token nearest a point on screen. */
+  function tokenAtPoint(x: number, y: number): number | null {
+    if (!root) return null
+    const boxes: Box[] = []
+    root.querySelectorAll<HTMLElement>('[data-k]').forEach((el) => {
+      const r = el.getBoundingClientRect()
+      boxes[Number(el.dataset.k)] = { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }
+    })
+    return nearestBox(boxes, x, y)?.i ?? null
+  }
+  const tokenAtTarget = (t: EventTarget | null): number | null => {
+    const el = (t as Element | null)?.closest?.('[data-k]') as HTMLElement | null
+    return el ? Number(el.dataset.k) : null
+  }
+
+  // --- the marks ---
+  let markDrag: { which: 'a' | 'b'; pointer: number; dx: number; dy: number; x: number; y: number } | null = null
+
+  function moveMark(which: 'a' | 'b', k: number) {
+    if (!sel) return
+    let { a, b } = sel
+    if (which === 'a') {
+      if (k <= b) a = k
+      else [a, b, which] = [b, k, 'b']
+    } else {
+      if (k >= a) b = k
+      else [a, b, which] = [k, a, 'a']
+    }
+    if (markDrag) markDrag.which = which
+    if (a !== sel.a || b !== sel.b) select({ ...sel, a, b })
+  }
+
+  function markDown(e: PointerEvent, which: 'a' | 'b') {
+    if (!sel || !ends || !root) return
+    e.preventDefault()
+    e.stopPropagation()
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    // Aim where the mark points (the middle of its word's edge), not under the finger.
+    const o = root.getBoundingClientRect()
+    const r = which === 'a' ? ends.a : ends.b
+    const cx = o.left + (which === 'a' ? r.x : r.x + r.w)
+    const cy = o.top + r.y + r.h / 2
+    markDrag = { which, pointer: e.pointerId, dx: cx - e.clientX, dy: cy - e.clientY, x: e.clientX, y: e.clientY }
+    dragging = true
+    startScroll()
+  }
+  function markMove(e: PointerEvent) {
+    if (!markDrag || e.pointerId !== markDrag.pointer) return
+    markDrag.x = e.clientX
+    markDrag.y = e.clientY
+    aimMark()
+  }
+  function aimMark() {
+    if (!markDrag) return
+    const k = tokenAtPoint(markDrag.x + markDrag.dx, markDrag.y + markDrag.dy)
+    if (k !== null) moveMark(markDrag.which, k)
+  }
+  function markUp(e: PointerEvent) {
+    if (!markDrag || e.pointerId !== markDrag.pointer) return
+    markDrag = null
+    dragging = false
+  }
+  function markKey(e: KeyboardEvent, which: 'a' | 'b') {
+    if (!sel) return
+    const cur = which === 'a' ? sel.a : sel.b
+    const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0
+    if (!step) return
+    e.preventDefault()
+    moveMark(which, Math.max(0, Math.min(flat.length - 1, cur + step)))
+  }
+
+  // While a mark (or a long-press selection) is dragged near the top or bottom of the screen,
+  // the page scrolls.
+  let scrollFrame = 0
+  function startScroll() {
+    cancelAnimationFrame(scrollFrame)
+    const loop = () => {
+      const y = markDrag?.y ?? press?.y
+      if (!dragging || y === undefined) return
+      const top = 90
+      const bottom = window.innerHeight - 130 // above the bottom bar
+      const speed = y < top ? -(top - y) / 4 : y > bottom ? (y - bottom) / 4 : 0
+      if (speed) {
+        window.scrollBy(0, Math.max(-24, Math.min(24, speed)))
+        if (markDrag) aimMark()
+        else extendPress()
+      }
+      scrollFrame = requestAnimationFrame(loop)
+    }
+    scrollFrame = requestAnimationFrame(loop)
+  }
+  onDestroy(() => cancelAnimationFrame(scrollFrame))
+
+  // --- pressing on the text ---
+  // Touch: a long-press selects a word, and sliding on extends it; a quick tap selects a word
+  // or a highlight. Mouse: press and drag selects; a click selects a word or a highlight.
+  let press: {
+    pointer: number
+    mouse: boolean
+    x0: number
+    y0: number
+    x: number
+    y: number
+    k: number | null
+    anchor: number | null
+    held: boolean
+    moved: boolean
+  } | null = null
+  let holdTimer: ReturnType<typeof setTimeout> | undefined
+
+  function down(e: PointerEvent) {
+    if (e.button !== 0 || !e.isPrimary) return
+    const k = tokenAtTarget(e.target)
+    const mouse = e.pointerType === 'mouse'
+    press = { pointer: e.pointerId, mouse, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, k, anchor: null, held: false, moved: false }
+    clearTimeout(holdTimer)
+    if (mouse) {
+      if (k !== null) {
+        e.preventDefault()
+        root?.setPointerCapture(e.pointerId)
+      }
+      return
+    }
+    holdTimer = setTimeout(() => {
+      if (!press || press.moved || press.k === null) return
+      press.held = true
+      press.anchor = press.k
+      select({ a: press.k, b: press.k, id: null })
+      navigator.vibrate?.(8)
+      dragging = true
+      startScroll()
+    }, 400)
+  }
+
+  function move(e: PointerEvent) {
+    if (!press || e.pointerId !== press.pointer) return
+    press.x = e.clientX
+    press.y = e.clientY
+    const far = Math.hypot(e.clientX - press.x0, e.clientY - press.y0) > 8
+    if (press.mouse) {
+      if (press.k === null) return
+      if (press.anchor === null && far) {
+        press.anchor = press.k
+        dragging = true
+        startScroll()
+      }
+      if (press.anchor !== null) extendPress()
+      return
+    }
+    if (!press.held && far) {
+      press.moved = true // a scroll
+      clearTimeout(holdTimer)
+    }
+  }
+
+  /** Touch, after a long-press: slide to extend. Runs in a non-passive listener so the page
+   * doesn't scroll instead. */
+  function touchMove(e: TouchEvent) {
+    if (!press?.held) return
+    e.preventDefault()
+    const t = e.touches[0]
+    if (!t) return
+    press.x = t.clientX
+    press.y = t.clientY
+    extendPress()
+  }
+
+  function extendPress() {
+    if (!press || press.anchor === null) return
+    // Aim a little above a finger, so the word stays visible.
+    const k = tokenAtPoint(press.x, press.y - (press.mouse ? 0 : 24))
+    if (k === null) return
+    const a = Math.min(press.anchor, k)
+    const b = Math.max(press.anchor, k)
+    if (!sel || sel.a !== a || sel.b !== b || sel.id) select({ a, b, id: null })
+  }
+
+  function up(e: PointerEvent) {
+    if (!press || e.pointerId !== press.pointer) return
+    clearTimeout(holdTimer)
+    const p = press
+    press = null
+    dragging = !!markDrag
+    if (p.held || p.anchor !== null) return
+    if (p.moved) return
+    tap(p.k)
+  }
+
+  function cancel() {
+    clearTimeout(holdTimer)
+    if (press?.held) return // the touch listener carries on
+    press = null
+    dragging = !!markDrag
+  }
+
+  function tap(k: number | null) {
+    const hl = k === null ? undefined : highlightAt(k)
+    if (hl) {
+      if (sel?.id === hl.id) sel = null
+      else select({ a: tokenOf[hl.start], b: tokenOf[hl.end], id: hl.id })
+      return
+    }
+    if (sel) {
+      sel = null // a tap away dismisses the selection
+      return
+    }
+    if (k !== null) select({ a: k, b: k, id: null })
+  }
+
+  $effect(() => {
+    if (!root) return
+    const el = root
+    const end = (e: TouchEvent) => {
+      if (!press?.held) return
+      e.preventDefault()
+      press = null
+      dragging = !!markDrag
+    }
+    el.addEventListener('touchmove', touchMove, { passive: false })
+    el.addEventListener('touchend', end)
+    el.addEventListener('touchcancel', end)
+    return () => {
+      el.removeEventListener('touchmove', touchMove)
+      el.removeEventListener('touchend', end)
+      el.removeEventListener('touchcancel', end)
+    }
+  })
+
+  // --- the toolbar ---
+  function highlight() {
+    if (!sel) return
+    const { start, end } = words0(sel)
+    onhighlight(start, end)
+    sel = null
+  }
+  async function copy() {
+    if (!sel) return
+    const { start, end } = words0(sel)
+    const p = sel.id ? passages.find((q) => q.id === sel!.id) : null
+    try {
+      await navigator.clipboard.writeText(p ? p.text : passageText(words, start, end).text)
+      copied = true
+    } catch {
+      // Clipboard blocked: nothing to do.
+    }
+  }
+  function remove() {
+    if (sel?.id) onremove(sel.id)
+    sel = null
+  }
+
+  const TOOLBAR_H = 44
+  const toolbarTop = $derived.by(() => {
+    if (!ends || !root) return 0
+    const above = ends.a.y - TOOLBAR_H - 14
+    // Keep it on screen: below the end mark when the top is scrolled away.
+    const o = root.getBoundingClientRect().top
+    return o + above < 70 ? ends.b.y + ends.b.h + 36 : above
+  })
+  const toolbarCentre = $derived(ends ? (ends.a.y === ends.b.y ? (ends.a.x + ends.b.x + ends.b.w) / 2 : null) : null)
+
+  function keydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && sel) sel = null
+  }
+</script>
+
+<svelte:window onkeydown={keydown} />
+
+<div
+  bind:this={root}
+  class="relative font-serif text-[1.18rem] leading-[1.75] select-none [-webkit-touch-callout:none] [-webkit-user-select:none]"
+  role="document"
+  aria-label="The page's text. Long-press a word to start a highlight."
+  onpointerdown={down}
+  onpointermove={(e) => (markDrag ? markMove(e) : move(e))}
+  onpointerup={(e) => (markDrag ? markUp(e) : up(e))}
+  onpointercancel={(e) => (markDrag ? markUp(e) : cancel())}
+  oncontextmenu={(e) => e.preventDefault()}
+>
+  {#each paras as para, pi (pi)}
+    <p class="mb-4 last:mb-0">
+      {#each para as t, j (t.start)}
+        {@const k = keyOf.get(t.start)!}
+        <span
+          data-k={k}
+          data-word={t.text}
+          class={cn(
+            'py-[0.08em]',
+            inHl(k) && 'bg-hl-yellow',
+            inSel(k) && 'bg-pen/25',
+          )}>{t.text}</span
+        >{#if j < para.length - 1}<span class={cn('py-[0.08em]', hlSpace(k) && 'bg-hl-yellow', selSpace(k) && 'bg-pen/25')}>{' '}</span>{/if}
+      {/each}
+    </p>
+  {/each}
+
+  {#if sel && ends}
+    <!-- Carets at the selection's two ends -->
+    <span class="pointer-events-none absolute w-0.5 rounded bg-pen" style:left="{ends.a.x - 1}px" style:top="{ends.a.y}px" style:height="{ends.a.h}px"></span>
+    <span class="pointer-events-none absolute w-0.5 rounded bg-pen" style:left="{ends.b.x + ends.b.w - 1}px" style:top="{ends.b.y}px" style:height="{ends.b.h}px"></span>
+
+    <!-- The two marks: teardrops under the carets, with a finger-sized grab area -->
+    {#each [{ which: 'a' as const, x: ends.a.x, y: ends.a.y + ends.a.h, k: sel.a }, { which: 'b' as const, x: ends.b.x + ends.b.w, y: ends.b.y + ends.b.h, k: sel.b }] as m (m.which)}
+      <button
+        type="button"
+        class="absolute size-11 cursor-grab touch-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        style:left="{m.which === 'a' ? m.x - 34 : m.x - 10}px"
+        style:top="{m.y - 6}px"
+        role="slider"
+        aria-label={m.which === 'a' ? 'Start of the selection' : 'End of the selection'}
+        aria-valuemin={0}
+        aria-valuemax={flat.length - 1}
+        aria-valuenow={m.k}
+        aria-valuetext={flat[m.k]?.text}
+        onpointerdown={(e) => markDown(e, m.which)}
+        onkeydown={(e) => markKey(e, m.which)}
+      >
+        <span
+          class="absolute top-1.5 size-[22px] bg-pen shadow-sm"
+          style:left="{m.which === 'a' ? 12 : 10}px"
+          style:border-radius={m.which === 'a' ? '50% 0 50% 50%' : '0 50% 50% 50%'}
+        ></span>
+      </button>
+    {/each}
+
+    {#if !dragging}
+      <div
+        class="absolute z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-full border bg-popover p-1 font-sans text-sm shadow-lg"
+        style:top="{toolbarTop}px"
+        style:left={toolbarCentre === null ? '50%' : `clamp(110px, ${toolbarCentre}px, calc(100% - 110px))`}
+        role="toolbar"
+        aria-label="Selection"
+        tabindex="-1"
+        onpointerdown={(e) => e.stopPropagation()}
+      >
+        {#if sel.id}
+          <button type="button" class="flex h-9 items-center gap-1.5 rounded-full px-3 hover:bg-muted" onclick={copy}>
+            {#if copied}<Check class="size-4" /> Copied{:else}<Copy class="size-4" /> Copy{/if}
+          </button>
+          <button type="button" class="flex h-9 items-center gap-1.5 rounded-full px-3 text-destructive hover:bg-muted" onclick={remove}>
+            <Trash class="size-4" /> Remove
+          </button>
+          <button type="button" class="flex h-9 items-center rounded-full px-3 hover:bg-muted" onclick={() => (sel = null)}>Done</button>
+        {:else}
+          <button type="button" class="flex h-9 items-center gap-1.5 rounded-full bg-primary px-3.5 font-medium text-primary-foreground" onclick={highlight}>
+            <Highlighter class="size-4" /> Highlight
+          </button>
+          <button type="button" class="flex h-9 items-center gap-1.5 rounded-full px-3 hover:bg-muted" onclick={copy}>
+            {#if copied}<Check class="size-4" /> Copied{:else}<Copy class="size-4" /> Copy{/if}
+          </button>
+          <button type="button" class="grid size-9 place-items-center rounded-full hover:bg-muted" aria-label="Cancel selection" onclick={() => (sel = null)}>
+            <X class="size-4" />
+          </button>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+</div>

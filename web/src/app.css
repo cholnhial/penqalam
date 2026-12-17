@@ -25,12 +25,15 @@
   --paper: #FBF8F3; --surface: #FFFFFF; --subtle: #F3EEE5; --line: #E7E1D6;
   --ink: #1B1B20;   --ink-muted: #5C5C66;
   --pen: #1F4FCC;   --qalam: #8A1C2E;  --on-accent: #FFFFFF;
+  /* Captured-highlight palette: low saturation, behind serif quote text. */
+  --hl-yellow: #F4E39C;
   color-scheme: light;
 }
 .dark {
   --paper: #0F1115; --surface: #171A20; --subtle: #1D2129; --line: #262A33;
   --ink: #ECE8E1;   --ink-muted: #A0A0AB;
   --pen: #8DA6FF;   --qalam: #E27C8D;  --on-accent: #0F1115;
+  --hl-yellow: #5B4D1D;
   color-scheme: dark;
 }
 
@@ -62,6 +65,7 @@
   --color-surface: var(--surface);
   --color-pen: var(--pen);
   --color-qalam: var(--qalam);
+  --color-hl-yellow: var(--hl-yellow);
   --color-on-accent: var(--on-accent);
 
   --color-background: var(--background);

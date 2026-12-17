@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findPage, flatten, textDirection, thumbnail, type Img } from './clean'
+import { edgeAt, findPage, flatten, textColumn, textDirection, thumbnail, type Img } from './clean'
 
 type RGB = [number, number, number]
 function img(w: number, h: number, c: RGB): Img {
@@ -97,5 +97,49 @@ describe('flatten', () => {
     const hl = px(m, 460, 115)
     expect(hl[0] - hl[2]).toBeGreaterThan(100) // still clearly yellow
     expect(px(m, 425, 115)[0]).toBeLessThan(80) // ink still dark
+  })
+})
+
+describe('textColumn', () => {
+  const WHITE: RGB = [245, 245, 245]
+  const INK: RGB = [40, 40, 40]
+  /** Body text from x0 to x1, slanting right by `slant` px per px down, with a short last line per paragraph. */
+  function body(m: Img, x0: number, x1: number, slant = 0) {
+    let seed = 3
+    const len = () => 30 + ((seed = (seed * 1103515245 + 12345) % 2147483648) % 70)
+    for (let y = 100, n = 0; y + 16 < m.height - 100; y += 34, n++) {
+      const dx = Math.round(y * slant)
+      const end = n % 7 === 6 ? x0 + (x1 - x0) / 3 : x1
+      for (let x = x0 + dx, l = len(); x + l < end + dx; x += l + 12, l = len()) rect(m, x, y, x + l, y + 16, INK)
+    }
+  }
+  /** The facing page's line ends: short bits of words hugging the left edge. */
+  function fragments(m: Img, x1: number) {
+    for (let y = 120; y < m.height - 200; y += 34) rect(m, x1 - 20 - ((y * 7) % 50), y, x1, y + 16, INK)
+  }
+
+  it('finds the body text and the stray text beside it, following a slant', () => {
+    const m = img(1000, 1400, WHITE)
+    body(m, 260, 900, 0.04)
+    fragments(m, 110)
+    const col = textColumn(m)!
+    expect(col).not.toBeNull()
+    for (const y of [150, 700, 1250]) {
+      const l = edgeAt(col.left, y)
+      expect(l).toBeGreaterThan(112) // the fragments are outside
+      expect(l).toBeLessThan(260 + y * 0.04) // the body text is inside
+      expect(edgeAt(col.right, y)).toBeGreaterThan(900 + y * 0.04 - 40)
+    }
+  })
+  it('leaves a clean page alone', () => {
+    const m = img(1000, 1400, WHITE)
+    body(m, 120, 880)
+    expect(textColumn(m)).toBeNull()
+  })
+  it("doesn't cut away a second column or page", () => {
+    const m = img(1400, 1400, WHITE)
+    body(m, 80, 640)
+    body(m, 760, 1320)
+    expect(textColumn(m)).toBeNull()
   })
 })
