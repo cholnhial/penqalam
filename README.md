@@ -21,7 +21,33 @@ make check     # go vet, go test, svelte-check
 make run       # build the binary and run it → http://localhost:8080
 ```
 
-Environment: `PORT` (default 8080), `SERVER_ADDRESS` (default all interfaces).
+Environment:
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `8080` | |
+| `SERVER_ADDRESS` | all interfaces | the server sets `127.0.0.1` |
+| `MAIL_HOST` | unset | SMTP relay; when unset, emails are printed to the log instead (development) |
+| `MAIL_PORT` | `587` | STARTTLS is required; `465` uses implicit TLS |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | unset | SMTP credentials |
+| `MAIL_FROM` | `Penqalam <noreply@penqalam.com>` | |
+| `APP_BASE_URL` | `https://penqalam.com` | used for links in emails |
+
+## Email
+Templates live in `internal/mail/templates/` and are compiled into the binary. Each email is a
+pair of files: `<name>.txt` (text/template, defines `subject` and `text`) and `<name>.html`
+(html/template, defines `title` and `content`, wrapped in the shared `layout.html`, which also
+provides `heading`, `button` and `fallback-link`). Add the name as a constant in
+`internal/mail/mailer.go` and sample data in `mail_test.go`; the tests render every template.
+All templates are parsed at startup, so a broken one stops the server from starting.
+
+Send yourself a test email with the current settings:
+
+```bash
+./penqalam mail-test you@example.com                     # locally: printed to the log
+# on the server, with the deployed settings:
+sudo bash -c 'set -a; . /opt/penqalam/.env; set +a; /opt/penqalam/penqalam mail-test you@example.com'
+```
 
 ## Deploy
 Every push to `main` runs `.github/workflows/deploy.yml`: build and test, smoke-test the binary,
@@ -30,7 +56,9 @@ nginx block (`deploy/nginx/penqalam.com.conf`) if missing, and get a Let's Encry
 the first run. The app listens on `127.0.0.1:8092` behind nginx.
 
 Repository setup: an environment named **Deployment** with the secrets `SSH_HOST`, `SSH_USER`
-(root, or a user that can manage systemd and nginx) and `SSH_PRIVATE_KEY`. DNS for
-`penqalam.com` and `www.penqalam.com` must point at the server before the first deploy.
+(root, or a user that can manage systemd and nginx), `SSH_PRIVATE_KEY`, and `MAIL_HOST`,
+`MAIL_USERNAME`, `MAIL_PASSWORD` (written to `/opt/penqalam/.env`, root-only). DNS for
+`penqalam.com` must point at the server before the first deploy; `www.penqalam.com` is added to
+the certificate on the first deploy after its DNS record exists.
 
 Rollback: the previous binary is kept as `/opt/penqalam/penqalam.prev`.

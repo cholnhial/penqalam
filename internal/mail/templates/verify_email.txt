@@ -1,0 +1,14 @@
+{{define "subject"}}Confirm your email for Penqalam{{end}}
+{{define "text"}}
+Confirm your email
+
+Confirm this address so you can always get back into your library, and reset your password if you ever forget it.
+
+{{.Data.URL}}
+
+This link works once and expires in {{.Data.ExpiresIn}}. If you didn't create a Penqalam account, you can ignore this email.
+
+-- 
+Penqalam, memories in ink
+{{.Site.URL}}
+{{end}}

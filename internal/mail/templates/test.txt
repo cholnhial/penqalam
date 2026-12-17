@@ -1,0 +1,10 @@
+{{define "subject"}}Penqalam mail test{{end}}
+{{define "text"}}
+Mail works
+
+This is a test email from Penqalam build {{.Data.Version}} on {{.Data.Host}}. If you can read it, the mail settings are right.
+
+-- 
+Penqalam, memories in ink
+{{.Site.URL}}
+{{end}}

@@ -69,6 +69,8 @@ jobs:
           curl -fsS http://127.0.0.1:8099/library | grep -q '<div id="app">'
           curl -fsSI http://127.0.0.1:8099/ | grep -qi '^cache-control: no-cache'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/missing.js)" = 404
+          # Every email template renders inside the binary (no MAIL_HOST here, so it is only logged).
+          ./$APP_NAME mail-test ci@example.com 2>&1 | grep -q 'Subject: Penqalam mail test'
           echo "Binary OK"; cat /tmp/$APP_NAME.log
 
       - name: Upload artifact
@@ -109,11 +111,15 @@ jobs:
           DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
           DOMAIN: ${{ env.DOMAIN }}
           APP_PORT: ${{ env.APP_PORT }}
+          # SMTP relay (Mailjet). Port defaults to 587 in the app; sender to noreply@penqalam.com.
+          MAIL_HOST: ${{ secrets.MAIL_HOST }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT
+          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD
           script: |
             set -euo pipefail
             RELEASE="$DEPLOY_PATH/release"
@@ -128,11 +134,24 @@ jobs:
             mv -f "$DEPLOY_PATH/$APP_NAME.new" "$DEPLOY_PATH/$APP_NAME"
 
             # --- Runtime config: localhost only, nginx is the public face ---
-            cat > "$DEPLOY_PATH/.env" << EOF
-            PORT=$APP_PORT
-            SERVER_ADDRESS=127.0.0.1
-            EOF
-            chmod 600 "$DEPLOY_PATH/.env"
+            # Secrets go into a root-only file that systemd reads (EnvironmentFile). systemd
+            # would reinterpret quotes, backslashes and spaces, so refuse values containing them.
+            for var in MAIL_HOST MAIL_USERNAME MAIL_PASSWORD; do
+              case "${!var}" in
+                '') echo "::warning::$var is empty; the app will log emails instead of sending them" ;;
+                *[[:space:]\'\"\\]*) echo "$var contains a space, quote or backslash; systemd can't read it unquoted"; exit 1 ;;
+              esac
+            done
+            umask 077
+            {
+              echo "PORT=$APP_PORT"
+              echo "SERVER_ADDRESS=127.0.0.1"
+              echo "MAIL_HOST=$MAIL_HOST"
+              echo "MAIL_USERNAME=$MAIL_USERNAME"
+              echo "MAIL_PASSWORD=$MAIL_PASSWORD"
+            } > "$DEPLOY_PATH/.env.new"
+            mv -f "$DEPLOY_PATH/.env.new" "$DEPLOY_PATH/.env"
+            umask 022
 
             # --- systemd ---
             install -m 644 "$RELEASE/deploy/$APP_NAME.service" "/etc/systemd/system/$APP_NAME.service"
@@ -158,9 +177,14 @@ jobs:
             nginx -t
             systemctl reload nginx
 
-            # --- TLS: certbot adds the 443 block + http→https redirect on first deploy ---
-            if [ ! -d "/etc/letsencrypt/live/$DOMAIN" ]; then
-              certbot --nginx -d "$DOMAIN" -d "www.$DOMAIN" --non-interactive --agree-tos --redirect
+            # --- TLS: certbot adds the 443 block + http→https redirect ---
+            # www is included only once its DNS record exists; a later deploy expands the
+            # certificate when it appears.
+            DOMAINS=(-d "$DOMAIN")
+            if getent ahostsv4 "www.$DOMAIN" >/dev/null; then DOMAINS+=(-d "www.$DOMAIN"); else echo "::warning::www.$DOMAIN has no DNS record yet; certificate covers $DOMAIN only"; fi
+            CERT="/etc/letsencrypt/live/$DOMAIN/cert.pem"
+            if [ ! -f "$CERT" ] || { [ "${#DOMAINS[@]}" -eq 4 ] && ! openssl x509 -in "$CERT" -noout -text | grep -q "DNS:www.$DOMAIN"; }; then
+              certbot --nginx "${DOMAINS[@]}" --expand --non-interactive --agree-tos --redirect
               nginx -t
               systemctl reload nginx
             fi

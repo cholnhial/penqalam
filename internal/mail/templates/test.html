@@ -1,0 +1,5 @@
+{{define "title"}}Mail works{{end}}
+{{define "content"}}
+{{template "heading" "Mail works"}}
+<p style="margin:0;">This is a test email from Penqalam build <strong>{{.Data.Version}}</strong> on {{.Data.Host}}. If you can read it, the mail settings are right.</p>
+{{end}}

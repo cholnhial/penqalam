@@ -1,0 +1,8 @@
+{{define "title"}}Confirm your email{{end}}
+{{define "content"}}
+{{template "heading" "Confirm your email"}}
+<p style="margin:0;">Confirm this address so you can always get back into your library, and reset your password if you ever forget it.</p>
+{{template "button" (dict "URL" .Data.URL "Label" "Confirm email")}}
+<p style="margin:0 0 16px;color:#5C5C66;">This link works once and expires in {{.Data.ExpiresIn}}. If you didn't create a Penqalam account, you can ignore this email.</p>
+{{template "fallback-link" .Data.URL}}
+{{end}}
