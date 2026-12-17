@@ -177,3 +177,24 @@ export function ocrImage(src: HTMLCanvasElement): HTMLCanvasElement {
   out.getContext('2d')!.putImageData(data, 0, 0)
   return out
 }
+
+/**
+ * The page as a JPEG of at most `maxBytes`, for sending to a decoder: quality 0.85 at full size
+ * (2200 px on the long edge), stepping the quality, then the size, down until it fits.
+ */
+export async function toJpeg(src: HTMLCanvasElement, maxBytes: number): Promise<Blob> {
+  const encode = (c: HTMLCanvasElement, q: number) =>
+    new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error('encode'))), 'image/jpeg', q))
+  let canvas = src
+  for (let attempt = 0; ; attempt++) {
+    for (const q of [0.85, 0.75, 0.65]) {
+      const blob = await encode(canvas, q)
+      if (blob.size <= maxBytes || attempt >= 4) return blob
+    }
+    const c = canvasOf(Math.round(canvas.width * 0.8), Math.round(canvas.height * 0.8))
+    const ctx = ctx2d(c)
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(canvas, 0, 0, c.width, c.height)
+    canvas = c
+  }
+}

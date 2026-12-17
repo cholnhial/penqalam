@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { joinWords, makePassage, nearestBox } from './text'
+import { makePassage, nearestBox } from './text'
 import { paperColour } from './paper'
+import { docTokens } from './doc'
 import type { Word } from './types'
 
 const word = (i: number, text: string, x0: number, line = 0, y0 = line * 40): Word => ({
@@ -12,20 +13,11 @@ const word = (i: number, text: string, x0: number, line = 0, y0 = line * 40): Wo
   para: 0,
 })
 
-describe('joinWords', () => {
-  it('joins words and rejoins hyphenated line ends', () => {
-    expect(joinWords([word(0, 'a', 0), word(1, 'remark-', 60), word(2, 'able', 0, 1), word(3, 'thing', 60, 1)])).toBe(
-      'a remarkable thing',
-    )
-    expect(joinWords([word(0, 'well-', 0), word(1, 'known', 60)])).toBe('well- known') // same line: kept
-  })
-})
-
 describe('makePassage', () => {
-  it('selects in either direction, with the mean confidence', () => {
-    const words = ['one', 'two', 'three', 'four'].map((t, i) => word(i, t, i * 60))
-    const p = makePassage(words, 2, 0)
-    expect([p.start, p.end, p.text, p.conf]).toEqual([0, 2, 'one two three', 81])
+  it('selects in either direction', () => {
+    const flat = docTokens({ engine: 'test', blocks: [{ kind: 'paragraph', runs: [{ text: 'one two three four' }] }] }).flat()
+    const p = makePassage(flat, 2, 0)
+    expect([p.start, p.end, p.text]).toEqual([0, 2, 'one two three'])
   })
 })
 

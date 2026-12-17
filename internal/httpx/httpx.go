@@ -48,6 +48,12 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 // Guard protects state-changing endpoints: requests from another Origin are refused (with the
 // SameSite cookie this stops cross-site forgery), bodies must be JSON, and are capped at MaxBody.
 func Guard(origin string, next http.HandlerFunc) http.HandlerFunc {
+	return GuardLimit(origin, MaxBody, next)
+}
+
+// GuardLimit is Guard with a different body cap, for the few endpoints that take more (a page
+// photo).
+func GuardLimit(origin string, limit int64, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); o != "" && o != origin {
 			Error(w, http.StatusForbidden, "bad_origin", "This request came from another site.")
@@ -59,7 +65,7 @@ func Guard(origin string, next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, MaxBody)
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next(w, r)
 	}
 }

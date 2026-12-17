@@ -19,8 +19,11 @@ import (
 	"github.com/cholnhial/penqalam/internal/books"
 	"github.com/cholnhial/penqalam/internal/catalog"
 	"github.com/cholnhial/penqalam/internal/db"
+	"github.com/cholnhial/penqalam/internal/decode"
 	"github.com/cholnhial/penqalam/internal/mail"
+	"github.com/cholnhial/penqalam/internal/secret"
 	"github.com/cholnhial/penqalam/internal/server"
+	"github.com/cholnhial/penqalam/internal/settings"
 	"github.com/cholnhial/penqalam/web"
 )
 
@@ -89,6 +92,18 @@ func main() {
 	booksSvc := books.New(database, cat, authSvc)
 	go booksSvc.RunCleanup(ctx, time.Hour)
 
+	// Page decoders that run on the server, with the reader's own key. Readers' keys are sealed
+	// with DATA_DIR/secret.key, created on first start. OPENAI_BASE_URL points tests at a fake.
+	box, err := secret.Load(dataDir)
+	if err != nil {
+		log.Fatalf("secret: %v", err)
+	}
+	openai := decode.NewOpenAI(os.Getenv("OPENAI_BASE_URL"))
+	decoders := decode.Registry{}
+	decoders.Add(openai)
+	settingsSvc := settings.New(database, box, decoders, openai, authSvc)
+	go settingsSvc.RunCleanup(ctx, time.Hour)
+
 	port := getenv("PORT", "8080")
 	addr := net.JoinHostPort(os.Getenv("SERVER_ADDRESS"), port)
 
@@ -99,11 +114,13 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(static, version, authSvc, booksSvc),
+		Handler:           server.New(static, version, authSvc, booksSvc, settingsSvc),
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		// Long enough to upload a page photo and wait for OpenAI to read it (up to 55 s, inside
+		// nginx's 60 s proxy_read_timeout).
+		ReadTimeout:  60 * time.Second,
+		WriteTimeout: 120 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	}
 
 	go func() {

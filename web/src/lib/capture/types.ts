@@ -1,4 +1,4 @@
-// Shared shapes for Capture: words found by OCR and the passages the user selects from them.
+// Shared shapes for Capture: words found by OCR, and the passages the user selects on the page.
 
 export type Box = { x0: number; y0: number; x1: number; y1: number }
 
@@ -20,14 +20,12 @@ export type Line = {
   baseline: Box
 }
 
-/** A run of words the user selected, from `start` to `end` (inclusive) in reading order. */
+/** A run of words the user selected: tokens `start` to `end` (inclusive) of the page (see doc.ts). */
 export type Passage = {
   id: string
   start: number
   end: number
   text: string
-  /** Mean OCR confidence of its words. */
-  conf: number
   /** The user changed the text by hand. */
   edited: boolean
 }

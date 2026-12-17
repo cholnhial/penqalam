@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The photographed page as text to read, highlighted like an e-reader: long-press (or tap) a
-  // word to select it, then drag the two marks at the selection's ends; the selection snaps to
+  // The photographed page as text to read, laid out like a page of an ebook (running head,
+  // headings, quotations, italics, footnote markers) and highlighted like an e-reader: long-press
+  // (or tap) a word to select it, then drag the two marks at the selection's ends; the selection snaps to
   // whole words. A toolbar over the selection highlights or copies it. Tapping a highlight
   // selects it again, so its marks can adjust it.
   import { onDestroy, tick } from 'svelte'
@@ -9,41 +10,28 @@
   import Check from '@lucide/svelte/icons/check'
   import Trash from '@lucide/svelte/icons/trash-2'
   import X from '@lucide/svelte/icons/x'
-  import { tokens } from '$lib/capture/layout'
-  import { nearestBox, passageText } from '$lib/capture/text'
-  import type { Box, Passage, Word } from '$lib/capture/types'
+  import { docTokens, rangeText, type Block, type PageDoc, type Piece } from '$lib/capture/doc'
+  import { nearestBox } from '$lib/capture/text'
+  import type { Box, Passage } from '$lib/capture/types'
   import { cn } from '$lib/utils'
 
   let {
-    words,
+    doc,
     passages,
     onhighlight,
     onupdate,
     onremove,
   }: {
-    words: Word[]
+    doc: PageDoc
     passages: Passage[]
     onhighlight: (start: number, end: number) => void
     onupdate: (id: string, start: number, end: number) => void
     onremove: (id: string) => void
   } = $props()
 
-  const paras = $derived(tokens(words))
-  const flat = $derived(paras.flat())
-  /** For each word, the token (shown word) it's part of. */
-  const tokenOf = $derived.by(() => {
-    const m = new Int32Array(words.length)
-    flat.forEach((t, k) => {
-      for (let i = t.start; i <= t.end; i++) m[i] = k
-    })
-    return m
-  })
-  const keyOf = $derived.by(() => {
-    const m = new Map<number, number>()
-    let k = 0
-    for (const p of paras) for (const t of p) m.set(t.start, k++)
-    return m
-  })
+  /** The words of each block, numbered across the page; highlights are ranges of them. */
+  const blocks = $derived(docTokens(doc))
+  const flat = $derived(blocks.flat())
 
   /** The selection, in tokens (inclusive). `id` when it's an existing highlight being adjusted. */
   type Sel = { a: number; b: number; id: string | null }
@@ -53,25 +41,24 @@
 
   // A new page clears the selection.
   $effect(() => {
-    void words
+    void doc
     sel = null
   })
 
-  const words0 = (s: Sel) => ({ start: flat[s.a].start, end: flat[s.b].end })
-  const highlightAt = (k: number) => passages.find((p) => flat[k].start <= p.end && flat[k].end >= p.start)
+  const highlightAt = (k: number) => passages.find((p) => k >= p.start && k <= p.end)
   const inSel = (k: number) => !!sel && k >= sel.a && k <= sel.b
   const inHl = (k: number) => !!highlightAt(k)
   /** Paint the space after token k too, when the run carries on past it. */
   const selSpace = (k: number) => !!sel && k >= sel.a && k < sel.b
   const hlSpace = (k: number) => {
     const p = highlightAt(k)
-    return !!p && flat[k + 1] !== undefined && flat[k + 1].start <= p.end
+    return !!p && k + 1 <= p.end
   }
 
   function select(next: Sel) {
     sel = next
     copied = false
-    if (next.id) onupdate(next.id, words0(next).start, words0(next).end)
+    if (next.id) onupdate(next.id, next.a, next.b)
   }
 
   // --- measuring, for the marks and the toolbar ---
@@ -305,7 +292,7 @@
     const hl = k === null ? undefined : highlightAt(k)
     if (hl) {
       if (sel?.id === hl.id) sel = null
-      else select({ a: tokenOf[hl.start], b: tokenOf[hl.end], id: hl.id })
+      else select({ a: hl.start, b: hl.end, id: hl.id })
       return
     }
     if (sel) {
@@ -337,16 +324,14 @@
   // --- the toolbar ---
   function highlight() {
     if (!sel) return
-    const { start, end } = words0(sel)
-    onhighlight(start, end)
+    onhighlight(sel.a, sel.b)
     sel = null
   }
   async function copy() {
     if (!sel) return
-    const { start, end } = words0(sel)
     const p = sel.id ? passages.find((q) => q.id === sel!.id) : null
     try {
-      await navigator.clipboard.writeText(p ? p.text : passageText(words, start, end).text)
+      await navigator.clipboard.writeText(p ? p.text : rangeText(flat, sel.a, sel.b))
       copied = true
     } catch {
       // Clipboard blocked: nothing to do.
@@ -367,6 +352,26 @@
   })
   const toolbarCentre = $derived(ends ? (ends.a.y === ends.b.y ? (ends.a.x + ends.b.x + ends.b.w) / 2 : null) : null)
 
+  // --- the page's look ---
+  const plain = (p: Piece) => !p.italic && !p.bold && !p.smallCaps
+  const pieceClass = (p: Piece) => cn(p.italic && 'italic', p.bold && 'font-semibold', p.smallCaps && '[font-variant-caps:small-caps]')
+
+  /** Ebook spacing: indented paragraphs run on with no gap; everything else is set apart. */
+  function blockClass(b: Block, prev: Block | undefined, i: number): string {
+    const runOn = b.kind === 'paragraph' && b.indent && prev?.kind === 'paragraph'
+    return cn(
+      i > 0 && !runOn && 'mt-4',
+      b.indent && (b.kind === 'paragraph' || b.kind === 'footnote') && 'indent-[1.5em]',
+      b.align === 'center' && 'text-center',
+      b.kind === 'heading' && 'text-[1.15em] font-semibold',
+      b.kind === 'quote' && 'mx-5 text-[0.94em]',
+      b.kind === 'verse' && 'mx-5',
+      b.kind === 'list' && 'pl-5',
+      b.kind === 'footnote' && 'text-[0.8em] leading-normal',
+      b.kind === 'footnote' && prev?.kind !== 'footnote' && 'mt-6 border-t pt-3',
+    )
+  }
+
   function keydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && sel) sel = null
   }
@@ -385,22 +390,27 @@
   onpointercancel={(e) => (markDrag ? markUp(e) : cancel())}
   oncontextmenu={(e) => e.preventDefault()}
 >
-  {#each paras as para, pi (pi)}
-    <p class="mb-4 last:mb-0">
-      {#each para as t, j (t.start)}
-        {@const k = keyOf.get(t.start)!}
-        <span
-          data-k={k}
+  {#if doc.runningHead}
+    <p class="mb-5 text-center text-[0.8em] tracking-wide text-muted-foreground [font-variant-caps:small-caps]" data-testid="running-head">{doc.runningHead}</p>
+  {/if}
+
+  {#each blocks as words, bi (bi)}
+    {@const block = doc.blocks[bi]}
+    <p class={blockClass(block, doc.blocks[bi - 1], bi)} data-kind={block.kind}>
+      {#each words as t, j (t.k)}
+        {#if t.br}<br />{:else if j > 0}<span class={cn('py-[0.08em]', hlSpace(t.k - 1) && 'bg-hl-yellow', selSpace(t.k - 1) && 'bg-pen/25')}>{' '}</span>{/if}<span
+          data-k={t.k}
           data-word={t.text}
-          class={cn(
-            'py-[0.08em]',
-            inHl(k) && 'bg-hl-yellow',
-            inSel(k) && 'bg-pen/25',
-          )}>{t.text}</span
-        >{#if j < para.length - 1}<span class={cn('py-[0.08em]', hlSpace(k) && 'bg-hl-yellow', selSpace(k) && 'bg-pen/25')}>{' '}</span>{/if}
+          class={cn('py-[0.08em]', inHl(t.k) && 'bg-hl-yellow', inSel(t.k) && 'bg-pen/25')}
+          >{#each t.pieces as piece, pi (pi)}{#if piece.sup}<sup class="text-[0.65em] text-muted-foreground">{piece.text}</sup>{:else if plain(piece)}{piece.text}{:else}<span class={pieceClass(piece)}>{piece.text}</span>{/if}{/each}</span
+        >
       {/each}
     </p>
   {/each}
+
+  {#if doc.pageNumber}
+    <p class="mt-5 text-center text-[0.8em] text-muted-foreground" data-testid="page-number">{doc.pageNumber}</p>
+  {/if}
 
   {#if sel && ends}
     <!-- Carets at the selection's two ends -->

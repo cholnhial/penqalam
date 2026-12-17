@@ -1,8 +1,8 @@
 <script lang="ts">
-  // Capture (preview): photograph a page; it's cleaned up and read on the phone, then shown as
-  // text to highlight like an e-reader. Nothing is saved yet; this stage is for judging the
-  // reading and the highlighting on real books. The photo never leaves the device.
-  import { onDestroy } from 'svelte'
+  // Capture (preview): photograph a page; it's cleaned up and read (by OpenAI with the reader's
+  // own key, or on the phone), then shown as text to highlight like an e-reader. Nothing is
+  // saved yet; this stage is for judging the reading and the highlighting on real books.
+  import { onDestroy, onMount } from 'svelte'
   import { page as route } from '$app/state'
   import Camera from '@lucide/svelte/icons/camera'
   import ImageIcon from '@lucide/svelte/icons/image'
@@ -13,19 +13,20 @@
   import ZoomOut from '@lucide/svelte/icons/zoom-out'
   import RotateCw from '@lucide/svelte/icons/rotate-cw'
   import FlaskConical from '@lucide/svelte/icons/flask-conical'
+  import TriangleAlert from '@lucide/svelte/icons/triangle-alert'
   import { Button } from '$lib/components/ui/button'
   import BookCover from '$lib/components/BookCover.svelte'
   import PageText from '$lib/components/PageText.svelte'
   import { byline, getBook, type Book } from '$lib/books'
-  import { centre, cleanPage, decode, direction, keepColumn, ocrImage, rotate, toPhoto, type Photo } from '$lib/capture/image'
-  import { confidence, ocrReady, readPage, type Progress } from '$lib/capture/ocr'
-  import { tidy } from '$lib/capture/layout'
-  import { makePassage, passageText } from '$lib/capture/text'
-  import type { Passage, Word } from '$lib/capture/types'
+  import { getDecoding, type Decoding } from '$lib/decoding'
+  import { cleanPage, decode, rotate, toPhoto, type Photo } from '$lib/capture/image'
+  import { docTokens, rangeText, type PageDoc, type Turn } from '$lib/capture/doc'
+  import { decodePage, type DecodeInput } from '$lib/capture/decoders'
+  import { makePassage } from '$lib/capture/text'
+  import type { Passage } from '$lib/capture/types'
   import { cn } from '$lib/utils'
 
   type Phase = 'empty' | 'working' | 'done' | 'error'
-  type Turn = 0 | 90 | 180 | 270
   let phase = $state<Phase>('empty')
   let status = $state('')
   let progress = $state(0)
@@ -34,16 +35,17 @@
   let photo = $state<Photo | null>(null)
   /** The upright, cleaned page before trimming to the text: where Rotate starts from. */
   let base: HTMLCanvasElement | null = null
-  let words = $state<Word[]>([])
+  let doc = $state<PageDoc | null>(null)
+  const flat = $derived(doc ? docTokens(doc).flat() : [])
   let passages = $state<Passage[]>([])
   let view = $state<'text' | 'photo'>('text')
   let zoom = $state(1)
   let copiedId = $state<string | null>(null)
+  /** Why OpenAI didn't read this page, when the phone did instead. */
+  let notice = $state('')
   let stats = $state<{
-    ocr: number
+    ms: number
     clean: number
-    words: number
-    conf: number
     firstRun: boolean
     cropped: boolean
     trimmed: boolean
@@ -61,6 +63,16 @@
     )
   })
 
+  // How pages are read (Settings). Unknown (offline, say) means on the phone.
+  let decoding = $state<Decoding | null>(null)
+  onMount(() => {
+    getDecoding().then(
+      (d) => (decoding = d),
+      () => (decoding = null),
+    )
+  })
+  const usesOpenAI = $derived(decoding?.decoder === 'openai' && decoding.openai.hasKey)
+
   let cameraInput = $state<HTMLInputElement | null>(null)
   let galleryInput = $state<HTMLInputElement | null>(null)
   let run = 0
@@ -68,19 +80,6 @@
   onDestroy(() => photo && URL.revokeObjectURL(photo.url))
 
   const tickFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
-
-  function onProgress(p: Progress) {
-    if (p.stage === 'download') {
-      status = 'Getting the text reader ready (7 MB, only the first time)…'
-      progress = p.progress * 0.3
-    } else if (p.stage === 'start') {
-      status = 'Starting the text reader…'
-      progress = 0.3
-    } else {
-      status = 'Reading the page…'
-      progress = 0.3 + p.progress * 0.65
-    }
-  }
 
   async function chosen(input: HTMLInputElement | null) {
     const file = input?.files?.[0]
@@ -91,36 +90,32 @@
       status = 'Cleaning up the photo…'
       await tickFrame()
       const t0 = performance.now()
-      const raw = await decode(file)
-      const cleaned = cleanPage(raw)
-      let canvas = cleaned.canvas
-      let turned: Turn = 0
-      if (direction(canvas) === 'down') {
-        // Taken sideways: read a strip both ways round and keep the one that makes sense.
-        status = 'Turning the page upright…'
-        const cw = rotate(canvas, 90)
-        const ccw = rotate(canvas, 270)
-        const a = await confidence(centre(cw), onProgress)
-        const b = await confidence(centre(ccw), onProgress)
-        if (mine !== run) return
-        ;[canvas, turned] = a >= b ? [cw, 90] : [ccw, 270]
-      }
-      const t1 = performance.now()
-      await analyse(mine, canvas, { cropped: cleaned.cropped, turned, clean: t1 - t0, tryFlip: true })
+      const cleaned = cleanPage(await decode(file))
+      const clean = performance.now() - t0
+      await read(mine, { page: cleaned.canvas, turned: 0, findUpright: true }, { cropped: cleaned.cropped, clean })
     } catch (e) {
       failed(mine, e)
     }
   }
 
-  /** Turns the page a quarter turn clockwise and reads it again. */
+  /** Turns the page a quarter turn clockwise. The phone reads it again; OpenAI's reading
+   * doesn't depend on which way up the photo is, so only the photo turns. */
   async function rotateQuarter() {
-    if (!base) return
+    if (!base || !stats || !doc) return
+    const turned = ((stats.turned + 90) % 360) as Turn
+    if (doc.engine === 'openai') {
+      base = rotate(base, 90)
+      const p = await toPhoto(rotate(photo!.canvas, 90))
+      if (photo) URL.revokeObjectURL(photo.url)
+      photo = p
+      stats = { ...stats, turned }
+      return
+    }
     const before = base
     const prev = stats
     const mine = begin()
     try {
-      const turned = (((prev?.turned ?? 0) + 90) % 360) as Turn
-      await analyse(mine, rotate(before, 90), { cropped: prev?.cropped ?? false, turned, clean: 0, tryFlip: false })
+      await read(mine, { page: rotate(before, 90), turned, findUpright: false }, { cropped: prev.cropped, clean: 0 })
     } catch (e) {
       failed(mine, e)
     }
@@ -130,9 +125,10 @@
     const mine = ++run
     if (photo) URL.revokeObjectURL(photo.url)
     photo = null
-    words = []
+    doc = null
     passages = []
     stats = null
+    notice = ''
     view = 'text'
     phase = 'working'
     status = 'Preparing the photo…'
@@ -147,46 +143,21 @@
     phase = 'error'
   }
 
-  async function analyse(mine: number, upright: HTMLCanvasElement, info: { cropped: boolean; turned: Turn; clean: number; tryFlip: boolean }) {
-    let turned = info.turned
-    let page = upright
-    let text = keepColumn(page)
-    const firstRun = !ocrReady()
-    status = firstRun ? 'Starting the text reader…' : 'Reading the page…'
-    await tickFrame()
-    const t0 = performance.now()
-    let read = await readPage(ocrImage(text.canvas), onProgress)
-    if (info.tryFlip && read.conf < 50 && mine === run) {
-      // Very little made sense: perhaps the photo is upside down.
-      status = 'Trying the page the other way up…'
-      const flipped = rotate(page, 180)
-      const flippedText = keepColumn(flipped)
-      const again = await readPage(ocrImage(flippedText.canvas), onProgress)
-      if (again.conf > read.conf + 10) {
-        page = flipped
-        text = flippedText
-        read = again
-        turned = ((turned + 180) % 360) as Turn
-      }
-    }
-    const t1 = performance.now()
+  async function read(mine: number, input: DecodeInput, info: { cropped: boolean; clean: number }) {
+    const out = await decodePage(input, decoding, (s, p) => {
+      if (mine !== run) return
+      status = s
+      progress = p
+    })
     if (mine !== run) return
-    const p = await toPhoto(text.canvas)
+    const p = await toPhoto(out.shown)
     if (mine !== run) return URL.revokeObjectURL(p.url)
-    base = page
+    base = out.upright
     photo = p
-    words = tidy(read).words
+    doc = out.doc
+    notice = out.notice ?? ''
     passages = []
-    stats = {
-      ocr: t1 - t0,
-      clean: info.clean,
-      words: words.length,
-      conf: read.conf,
-      firstRun,
-      cropped: info.cropped,
-      trimmed: text.trimmed,
-      turned,
-    }
+    stats = { ms: out.ms, clean: info.clean, firstRun: !!out.firstRun, cropped: info.cropped, trimmed: out.trimmed, turned: out.turned }
     phase = 'done'
   }
 
@@ -211,12 +182,12 @@
         end = Math.max(end, p.end)
       }
     }
-    passages = [...keep, makePassage(words, start, end)].sort((x, y) => x.start - y.start)
+    passages = [...keep, makePassage(flat, start, end)].sort((x, y) => x.start - y.start)
   }
 
   function update(id: string, start: number, end: number) {
     passages = passages.map((p) =>
-      p.id !== id || (p.start === start && p.end === end) ? p : { ...p, start, end, ...passageText(words, start, end), edited: false },
+      p.id !== id || (p.start === start && p.end === end) ? p : { ...p, start, end, text: rangeText(flat, start, end), edited: false },
     )
   }
 
@@ -235,12 +206,15 @@
   }
 
   const secs = (ms: number) => (ms / 1000).toFixed(1) + ' s'
+  const reader = $derived(
+    doc?.engine === 'openai' ? `Read by OpenAI${doc.model ? ` (${doc.model})` : ''}` : 'Read on your phone (Tesseract 7)',
+  )
   const statsLine = $derived(
-    stats
+    stats && doc
       ? [
-          `Read in ${secs(stats.ocr)}${stats.firstRun ? ' (first run)' : ''}`,
-          `${stats.words} words`,
-          `${Math.round(stats.conf)}% sure`,
+          `${reader} in ${secs(stats.ms)}${stats.firstRun ? ', first run' : ''}`,
+          `${flat.length} words`,
+          doc.confidence !== undefined ? `${Math.round(doc.confidence)}% sure` : '',
           stats.cropped ? 'cropped to the page' : '',
           stats.trimmed ? 'text beside the page removed' : '',
           stats.turned ? `turned ${stats.turned}°` : '',
@@ -278,7 +252,10 @@
 
 <p class="mt-3 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
   <FlaskConical class="mt-0.5 size-4 shrink-0" />
-  <span>Preview: Capture is being tested. It reads the page on your phone, and nothing is saved yet.</span>
+  <span>
+    Preview: Capture is being tested, and nothing is saved yet.
+    {#if usesOpenAI}Pages are read by OpenAI with your key.{:else}Pages are read on your phone. <a href="/settings#reading" class="underline">Use OpenAI</a> for better results.{/if}
+  </span>
 </p>
 
 {#if phase === 'empty'}
@@ -308,7 +285,7 @@
       <Button variant="outline" onclick={reset}>Start over</Button>
     </div>
   </div>
-{:else if phase === 'done' && photo}
+{:else if phase === 'done' && photo && doc}
   <div class="mt-4 flex items-center justify-between gap-2">
     <div class="inline-flex rounded-lg bg-muted p-0.5 text-sm" role="tablist" aria-label="Show">
       {#each [{ v: 'text' as const, label: 'Text' }, { v: 'photo' as const, label: 'Photo' }] as t (t.v)}
@@ -337,7 +314,13 @@
   </div>
 
   {#if view === 'text'}
-    {#if words.length === 0}
+    {#if notice}
+      <p class="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm" role="status" data-testid="capture-notice">
+        <TriangleAlert class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <span>{notice}</span>
+      </p>
+    {/if}
+    {#if !doc || flat.length === 0}
       <p class="mt-6 text-muted-foreground">
         No text found on this photo. Try <button type="button" class="underline" onclick={() => (view = 'photo')}>rotating it</button>, or take a closer
         photo in good light.
@@ -348,7 +331,7 @@
         <span class="hidden pointer-fine:inline">Drag across words, or click one, to start a highlight. Drag the marks to adjust it.</span>
       </p>
       <article class="mt-3 rounded-lg border bg-card px-5 py-6 sm:px-8" data-testid="capture-text">
-        <PageText {words} {passages} onhighlight={highlight} onupdate={update} onremove={remove} />
+        <PageText {doc} {passages} onhighlight={highlight} onupdate={update} onremove={remove} />
       </article>
     {/if}
   {:else}
@@ -359,7 +342,7 @@
     </div>
   {/if}
 
-  <p class="mt-3 text-xs text-muted-foreground" data-testid="capture-stats">{statsLine} · Tesseract 7</p>
+  <p class="mt-3 text-xs text-muted-foreground" data-testid="capture-stats">{statsLine}</p>
 
   <section class="mt-6" aria-labelledby="highlights">
     <h2 id="highlights" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
@@ -372,7 +355,7 @@
       {#each passages as p (p.id)}
         <li class="rounded-lg border border-l-4 border-l-hl-yellow bg-card p-3" data-testid="passage">
           <div class="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>{Math.round(p.conf)}% sure{p.edited ? ' · edited' : ''}</span>
+            <span>{p.edited ? 'Edited' : ''}</span>
             <Button variant="ghost" size="icon" class="ml-auto size-8" aria-label="Copy highlight" onclick={() => copy(p)}>
               {#if copiedId === p.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
             </Button>
