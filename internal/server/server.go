@@ -60,8 +60,9 @@ func spa(static fs.FS) http.Handler {
 
 		if info, err := fs.Stat(static, name); err == nil && !info.IsDir() {
 			switch {
-			case strings.HasPrefix(name, "_app/immutable/"):
-				// SvelteKit puts a content hash in every file name here.
+			case strings.HasPrefix(name, "_app/immutable/"), strings.HasPrefix(name, "ocr/"):
+				// SvelteKit puts a content hash in every file name in _app/immutable; the OCR
+				// engine lives in a folder named after its versions (web/ocr.config.js).
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			case name == "_app/version.json":
 				// Polled by the app to notice a new deploy.

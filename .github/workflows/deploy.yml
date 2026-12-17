@@ -35,6 +35,7 @@ jobs:
         run: |
           npm ci
           npm run check
+          npm test
           npm run build
 
       - name: Set up Go
@@ -75,6 +76,12 @@ jobs:
           test -n "$ASSETS"
           for asset in $ASSETS; do curl -fsS -o /dev/null "$B$asset"; done
           curl -fsSI "$B$(echo "$ASSETS" | head -1)" | grep -qi '^cache-control: public, max-age=31536000, immutable'
+          # The self-hosted OCR engine and English model (Capture) are in the binary, cached for good.
+          OCR=$(ls web/dist/ocr)
+          for f in worker.min.js tesseract-core-simd-lstm.wasm.js eng.traineddata.gz; do
+            curl -fsS -o /dev/null "$B/ocr/$OCR/$f"
+          done
+          curl -fsSI "$B/ocr/$OCR/eng.traineddata.gz" | grep -qi '^cache-control: public, max-age=31536000, immutable'
           # Client-side routes get the app shell; the shell is never cached without checking.
           curl -fsS $B/library | grep -q 'sveltekit'
           curl -fsSI $B/ | grep -qi '^cache-control: no-cache'

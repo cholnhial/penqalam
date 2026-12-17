@@ -18,3 +18,6 @@ web/dist/*
 # Local database (DATA_DIR)
 /data/
 web/.svelte-kit/
+
+# Self-hosted OCR engine, copied from node_modules at build time (web/ocr.config.js)
+web/static/ocr/

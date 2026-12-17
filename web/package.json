@@ -8,7 +8,8 @@
     "build": "vite build && touch dist/.gitkeep",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@internationalized/date": "^3.12.4",
@@ -17,6 +18,8 @@
     "@sveltejs/kit": "^2.70.4",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@types/node": "^26.6.12",
     "barcode-detector": "^3.2.6",
     "bits-ui": "^2.24.1",
     "clsx": "^2.1.1",
@@ -26,8 +29,10 @@
     "tailwind-merge": "^3.7.3",
     "tailwind-variants": "^3.3.1",
     "tailwindcss": "^4.3.5",
+    "tesseract.js": "^7.0.0",
     "tw-animate-css": "^1.5.0",
     "typescript": "^6.0.3",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "vitest": "^4.1.12"
   }
 }

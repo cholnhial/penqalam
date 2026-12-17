@@ -13,6 +13,7 @@ var testFS = fstest.MapFS{
 	"index.html":                        {Data: []byte("<!doctype html><title>Penqalam</title>")},
 	"favicon.svg":                       {Data: []byte("<svg></svg>")},
 	"_app/immutable/entry/start.abc.js": {Data: []byte("console.log(1)")},
+	"ocr/7.0.0/worker.min.js":           {Data: []byte("worker")},
 	"_app/version.json":                 {Data: []byte(`{"version":"1"}`)},
 }
 
@@ -56,6 +57,7 @@ func TestStatic(t *testing.T) {
 		{"/books/42/highlights", "<title>Penqalam", "no-cache", 200}, // nested client-side route
 		{"/favicon.svg", "<svg>", "public, max-age=3600", 200},
 		{"/_app/immutable/entry/start.abc.js", "console.log", "public, max-age=31536000, immutable", 200},
+		{"/ocr/7.0.0/worker.min.js", "worker", "public, max-age=31536000, immutable", 200},
 		{"/_app/version.json", "version", "no-cache", 200},
 		{"/_app/immutable/missing.js", "", "", 404},
 		{"/missing.png", "", "", 404},

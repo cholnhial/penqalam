@@ -74,6 +74,13 @@ API (`/api/…`, signed in): `GET catalog/search?q=`, `GET catalog/isbn/{isbn}`,
 `{manual: {title, author, isbn}}`; `409 already_added` returns the existing book), `GET books/{id}`,
 `POST books/{id}/refresh`, `DELETE books/{id}`. `503 catalog_unavailable` means every catalog failed.
 
+## Capture (preview)
+`/capture` photographs a page and finds highlighted and underlined passages **on the device**.
+It uses Tesseract.js for OCR and colour/underline detection in `web/src/lib/capture/`, unit-tested with Vitest (`npm test`).
+The OCR engine and English model are copied from `node_modules` into `web/static/ocr/<versions>/` at build time (`web/ocr.config.js`).
+They are served by Penqalam with permanent caching; nothing is fetched from a CDN, and the photo is not uploaded.
+Nothing is saved yet: this stage is for judging accuracy on real books.
+
 ## Backups
 `penqalam backup` writes a consistent snapshot of the database (`VACUUM INTO`, safe while the
 server runs) to `DATA_DIR/backups/penqalam-YYYYMMDD-HHMMSS.db` and keeps the newest 14. On the
