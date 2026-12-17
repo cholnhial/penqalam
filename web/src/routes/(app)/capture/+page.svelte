@@ -1,20 +1,22 @@
 <script lang="ts">
-  // Capture (preview): photograph a page, read it on the phone, and show the highlighted and
-  // underlined passages found on it. Nothing is saved yet; this stage is for judging accuracy
-  // on real books. The photo never leaves the device.
+  // Capture (preview): photograph a page, clean it up and read it on the phone, then drag
+  // across the words to select passages. Nothing is saved yet; this stage is for judging the
+  // reading on real books. The photo never leaves the device.
   import { onDestroy } from 'svelte'
   import Camera from '@lucide/svelte/icons/camera'
   import ImageIcon from '@lucide/svelte/icons/image'
   import X from '@lucide/svelte/icons/x'
+  import Copy from '@lucide/svelte/icons/copy'
+  import Check from '@lucide/svelte/icons/check'
   import ZoomIn from '@lucide/svelte/icons/zoom-in'
   import ZoomOut from '@lucide/svelte/icons/zoom-out'
+  import RotateCw from '@lucide/svelte/icons/rotate-cw'
   import FlaskConical from '@lucide/svelte/icons/flask-conical'
   import { Button } from '$lib/components/ui/button'
-  import PageView, { COLOURS } from '$lib/components/PageView.svelte'
-  import { loadPhoto, ocrImage, type Photo } from '$lib/capture/image'
-  import { ocrReady, readPage, type Progress } from '$lib/capture/ocr'
-  import { markWords } from '$lib/capture/marks'
-  import { group, handPassage, passageText } from '$lib/capture/group'
+  import PageView from '$lib/components/PageView.svelte'
+  import { centre, cleanPage, decode, direction, ocrImage, rotate, toPhoto, type Photo } from '$lib/capture/image'
+  import { confidence, ocrReady, readPage, type Progress } from '$lib/capture/ocr'
+  import { makePassage, passageText } from '$lib/capture/text'
   import type { Passage, Word } from '$lib/capture/types'
   import { cn } from '$lib/utils'
 
@@ -28,10 +30,18 @@
   let words = $state<Word[]>([])
   let passages = $state<Passage[]>([])
   let selectedId = $state<string | null>(null)
-  let pendingStart = $state<number | null>(null)
+  let copiedId = $state<string | null>(null)
   let showAll = $state(false)
   let zoom = $state(1)
-  let stats = $state<{ ocr: number; marks: number; words: number; conf: number; firstRun: boolean } | null>(null)
+  let stats = $state<{
+    ocr: number
+    clean: number
+    words: number
+    conf: number
+    firstRun: boolean
+    cropped: boolean
+    turned: 0 | 90 | 180 | 270
+  } | null>(null)
 
   let cameraInput = $state<HTMLInputElement | null>(null)
   let galleryInput = $state<HTMLInputElement | null>(null)
@@ -54,50 +64,111 @@
     }
   }
 
+  type Turn = 0 | 90 | 180 | 270
+
   async function chosen(input: HTMLInputElement | null) {
     const file = input?.files?.[0]
     if (input) input.value = ''
     if (!file) return
+    const mine = begin()
+    try {
+      status = 'Cleaning up the photo…'
+      await tickFrame()
+      const t0 = performance.now()
+      const raw = await decode(file)
+      const cleaned = cleanPage(raw)
+      let canvas = cleaned.canvas
+      let turned: Turn = 0
+      if (direction(canvas) === 'down') {
+        // Taken sideways: read a strip both ways round and keep the one that makes sense.
+        status = 'Turning the page upright…'
+        const cw = rotate(canvas, 90)
+        const ccw = rotate(canvas, 270)
+        const a = await confidence(centre(cw), onProgress)
+        const b = await confidence(centre(ccw), onProgress)
+        if (mine !== run) return
+        ;[canvas, turned] = a >= b ? [cw, 90] : [ccw, 270]
+      }
+      const t1 = performance.now()
+      await analyse(mine, canvas, { cropped: cleaned.cropped, turned, clean: t1 - t0, tryFlip: true })
+    } catch (e) {
+      failed(mine, e)
+    }
+  }
+
+  /** Turns the current photo a quarter turn clockwise and reads it again. */
+  async function rotateQuarter() {
+    if (!photo) return
+    const before = photo.canvas
+    const prev = stats
+    const mine = begin()
+    try {
+      const turned = (((prev?.turned ?? 0) + 90) % 360) as Turn
+      await analyse(mine, rotate(before, 90), { cropped: prev?.cropped ?? false, turned, clean: 0, tryFlip: false })
+    } catch (e) {
+      failed(mine, e)
+    }
+  }
+
+  function begin(): number {
     const mine = ++run
     if (photo) URL.revokeObjectURL(photo.url)
     photo = null
     words = []
     passages = []
     selectedId = null
-    pendingStart = null
     stats = null
     phase = 'working'
     status = 'Preparing the photo…'
     progress = 0
-    try {
-      const p = await loadPhoto(file)
-      if (mine !== run) return URL.revokeObjectURL(p.url)
-      photo = p
-      await tickFrame()
-      const firstRun = !ocrReady()
-      status = firstRun ? 'Starting the text reader…' : 'Reading the page…'
-      const t0 = performance.now()
-      const page = await readPage(ocrImage(p.canvas), onProgress)
-      const t1 = performance.now()
+    return mine
+  }
+
+  function failed(mine: number, e: unknown) {
+    if (mine !== run) return
+    console.error(e)
+    errorMessage = "Couldn't read this photo. Try again, or take a new one."
+    phase = 'error'
+  }
+
+  async function analyse(mine: number, canvas: HTMLCanvasElement, info: { cropped: boolean; turned: Turn; clean: number; tryFlip: boolean }) {
+    let p = await toPhoto(canvas)
+    if (mine !== run) return URL.revokeObjectURL(p.url)
+    photo = p
+    await tickFrame()
+    const firstRun = !ocrReady()
+    status = firstRun ? 'Starting the text reader…' : 'Reading the page…'
+    const t0 = performance.now()
+    let page = await readPage(ocrImage(p.canvas), onProgress)
+    let turned = info.turned
+    if (info.tryFlip && page.conf < 50 && mine === run) {
+      // Very little made sense: perhaps the photo is upside down.
+      status = 'Trying the page the other way up…'
+      const flipped = rotate(p.canvas, 180)
+      const again = await readPage(ocrImage(flipped), onProgress)
       if (mine !== run) return
-      status = 'Finding highlights…'
-      progress = 0.97
-      await tickFrame()
-      const img = p.canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, p.width, p.height)
-      const marks = markWords(img, page.words, page.lines)
-      const found = group(page.words, marks)
-      const t2 = performance.now()
-      if (mine !== run) return
-      words = page.words
-      passages = found
-      stats = { ocr: t1 - t0, marks: t2 - t1, words: page.words.length, conf: page.conf, firstRun }
-      phase = 'done'
-    } catch (e) {
-      if (mine !== run) return
-      console.error(e)
-      errorMessage = "Couldn't read this photo. Try again, or take a new one."
-      phase = 'error'
+      if (again.conf > page.conf + 10) {
+        URL.revokeObjectURL(p.url)
+        p = await toPhoto(flipped)
+        photo = p
+        page = again
+        turned = ((turned + 180) % 360) as Turn
+      }
     }
+    const t1 = performance.now()
+    if (mine !== run) return
+    words = page.words
+    passages = []
+    stats = {
+      ocr: t1 - t0,
+      clean: info.clean,
+      words: page.words.length,
+      conf: page.conf,
+      firstRun,
+      cropped: info.cropped,
+      turned,
+    }
+    phase = 'done'
   }
 
   function reset() {
@@ -109,22 +180,21 @@
 
   // --- adjusting ---
 
-  function tapWord(i: number) {
-    const hit = passages.find((p) => i >= p.start && i <= p.end)
-    if (hit) {
-      selectedId = hit.id === selectedId ? null : hit.id
-      pendingStart = null
-      return
+  /** A new selection; any passages it touches are merged into it, like extending a selection. */
+  function create(a: number, b: number) {
+    let start = Math.min(a, b)
+    let end = Math.max(a, b)
+    const keep: Passage[] = []
+    for (const p of passages) {
+      if (p.end < start || p.start > end) keep.push(p)
+      else {
+        start = Math.min(start, p.start)
+        end = Math.max(end, p.end)
+      }
     }
-    if (pendingStart === null) {
-      pendingStart = i
-      selectedId = null
-      return
-    }
-    const p = handPassage(words, pendingStart, i)
-    passages = [...passages, p].sort((a, b) => a.start - b.start)
+    const p = makePassage(words, start, end)
+    passages = [...keep, p].sort((x, y) => x.start - y.start)
     selectedId = p.id
-    pendingStart = null
   }
 
   function moveHandle(id: string, which: 'start' | 'end', i: number) {
@@ -138,12 +208,21 @@
     })
   }
 
+  async function copy(p: Passage) {
+    try {
+      await navigator.clipboard.writeText(p.text)
+      copiedId = p.id
+      setTimeout(() => copiedId === p.id && (copiedId = null), 1500)
+    } catch {
+      // Clipboard blocked; the text can still be selected in the box.
+    }
+  }
+
   function remove(id: string) {
     passages = passages.filter((p) => p.id !== id)
     if (selectedId === id) selectedId = null
   }
 
-  const label = { highlight: 'Highlight', underline: 'Underline', hand: 'Selected by hand' }
   const secs = (ms: number) => (ms / 1000).toFixed(1) + ' s'
 </script>
 
@@ -171,8 +250,8 @@
     <div class="grid size-16 place-items-center rounded-2xl bg-muted text-muted-foreground"><Camera class="size-7" /></div>
     <h2 class="mt-6 font-serif text-2xl font-medium">Photograph a page</h2>
     <p class="mt-2 text-muted-foreground">
-      Penqalam finds the passages you highlighted or underlined. Lay the page flat, use good light,
-      and fill the frame with the page.
+      Penqalam reads the page, then you drag across the words to pick out the passages you want.
+      Lay the page flat and use good light.
     </p>
     <div class="mt-6 grid w-full gap-2">
       <Button class="h-11 text-base" onclick={() => cameraInput?.click()}><Camera class="size-4" /> Take a photo</Button>
@@ -197,8 +276,17 @@
     </div>
   {:else if phase === 'done' && stats}
     <p class="mt-4 text-sm text-muted-foreground" data-testid="capture-stats">
-      Read in {secs(stats.ocr)}{stats.firstRun ? ' (first run, includes starting the reader)' : ''} · highlights found in
-      {secs(stats.marks)} · {stats.words} words · confidence {Math.round(stats.conf)}% · Tesseract 7
+      Read in {secs(stats.ocr)}{stats.firstRun ? ' (first run, includes starting the reader)' : ''} · {stats.words} words ·
+      confidence {Math.round(stats.conf)}% · Tesseract 7
+    </p>
+    <p class="mt-1 text-sm text-muted-foreground" data-testid="capture-cleanup">
+      {[
+        stats.cropped ? 'Cropped to the page' : 'Page fills the photo',
+        stats.turned ? `turned ${stats.turned}°` : 'upright',
+        stats.clean ? `cleaned up in ${secs(stats.clean)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')}
     </p>
   {/if}
 
@@ -212,6 +300,11 @@
         <span></span>
       {/if}
       <div class="flex shrink-0 items-center gap-1">
+        {#if phase === 'done'}
+          <Button variant="ghost" size="icon" class="size-9" aria-label="Rotate the page" title="Rotate the page" onclick={rotateQuarter}>
+            <RotateCw class="size-4" />
+          </Button>
+        {/if}
         <Button variant="ghost" size="icon" class="size-9" aria-label="Zoom out" disabled={zoom <= 1} onclick={() => (zoom = Math.max(1, zoom - 0.5))}>
           <ZoomOut class="size-4" />
         </Button>
@@ -222,7 +315,9 @@
     </div>
     {#if phase === 'done'}
       <p class="mt-1 text-sm text-muted-foreground" aria-live="polite">
-        {pendingStart !== null ? 'Now tap the last word of the passage.' : 'Tap a passage to adjust it, or tap a word to start a new one.'}
+        {words.length === 0
+          ? 'No text found on this photo. Try rotating it, or take a closer photo in good light.'
+          : 'Drag across the words to select a passage. Tap a passage to adjust its ends. Two fingers move around.'}
       </p>
     {/if}
     <div class="mt-2 max-h-[75dvh] overflow-auto rounded-lg border bg-muted">
@@ -235,8 +330,8 @@
           {passages}
           {showAll}
           {selectedId}
-          {pendingStart}
-          onwordtap={tapWord}
+          onselect={(id) => (selectedId = id)}
+          oncreate={create}
           onhandle={moveHandle}
         />
       </div>
@@ -246,30 +341,29 @@
   {#if phase === 'done'}
     <section class="mt-6" aria-labelledby="found">
       <h2 id="found" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-        {passages.length === 1 ? '1 passage' : `${passages.length} passages`}
+        Selected passages{passages.length ? ` · ${passages.length}` : ''}
       </h2>
       {#if passages.length === 0}
         <p class="mt-3 text-muted-foreground">
-          No highlights or underlines found. Tap the first and last word of a passage on the photo to select it by hand.
+          Drag across the words on the photo to select a passage.
         </p>
       {/if}
       <ul class="mt-3 grid gap-3">
         {#each passages as p (p.id)}
           <li
             class={cn('rounded-lg border bg-card p-3 transition-colors', p.id === selectedId && 'border-primary ring-2 ring-primary/30')}
-            data-kind={p.kind}
-            data-colour={p.colour ?? ''}
+            data-testid="passage"
           >
             <div class="flex items-center gap-2 text-xs text-muted-foreground">
-              <span
-                class="inline-block size-3 rounded-full"
-                style:background-color={p.kind === 'highlight' && p.colour ? COLOURS[p.colour] : 'var(--pen)'}
-              ></span>
+              <span class="inline-block size-3 rounded-full bg-[var(--pen)]"></span>
               <button type="button" class="font-medium hover:text-foreground" onclick={() => (selectedId = p.id === selectedId ? null : p.id)}>
-                {[label[p.kind], p.colour].filter(Boolean).join(' · ')}
+                {p.id === selectedId ? 'Adjusting on the photo' : 'Show on the photo'}
               </button>
               <span>· {Math.round(p.conf)}% sure{p.edited ? ' · edited' : ''}</span>
-              <Button variant="ghost" size="icon" class="ml-auto size-8" aria-label="Remove passage" onclick={() => remove(p.id)}>
+              <Button variant="ghost" size="icon" class="ml-auto size-8" aria-label="Copy passage" onclick={() => copy(p)}>
+                {#if copiedId === p.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
+              </Button>
+              <Button variant="ghost" size="icon" class="size-8" aria-label="Remove passage" onclick={() => remove(p.id)}>
                 <X class="size-4" />
               </Button>
             </div>

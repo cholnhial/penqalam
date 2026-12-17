@@ -67,3 +67,16 @@ export async function readPage(image: HTMLCanvasElement, onProgress: (p: Progres
     report = null
   }
 }
+
+/** A quick test read of a small image: how confident is OCR that it sees text this way up? */
+export async function confidence(image: HTMLCanvasElement, onProgress: (p: Progress) => void): Promise<number> {
+  report = (p) => p.stage !== 'read' && onProgress(p)
+  try {
+    const w = await getWorker()
+    const { data } = await w.recognize(image, {}, { text: true })
+    // Upside-down or sideways text reads as a few low-confidence fragments.
+    return data.text.replace(/\W/g, '').length < 20 ? 0 : data.confidence
+  } finally {
+    report = null
+  }
+}

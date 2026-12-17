@@ -1,4 +1,4 @@
-// Shared shapes for Capture: words found by OCR and the passages made from them.
+// Shared shapes for Capture: words found by OCR and the passages the user selects from them.
 
 export type Box = { x0: number; y0: number; x1: number; y1: number }
 
@@ -20,18 +20,9 @@ export type Line = {
   baseline: Box
 }
 
-export type Colour = 'yellow' | 'green' | 'blue' | 'pink' | 'orange'
-
-/** What was found on one word. */
-export type Mark = { kind: 'highlight'; colour: Colour } | { kind: 'underline' } | null
-
-export type PassageKind = 'highlight' | 'underline' | 'hand'
-
+/** A run of words the user selected, from `start` to `end` (inclusive) in reading order. */
 export type Passage = {
   id: string
-  kind: PassageKind
-  colour?: Colour
-  /** First and last word (inclusive), by reading order. */
   start: number
   end: number
   text: string
