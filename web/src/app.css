@@ -1,0 +1,48 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Self-hosted, Latin-subset variable fonts (SIL OFL; licences in /fonts). */
+@font-face {
+  font-family: "Fraunces";
+  src: url("/fonts/Fraunces-VF.woff2") format("woff2");
+  font-weight: 100 900; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Fraunces";
+  src: url("/fonts/Fraunces-Italic-VF.woff2") format("woff2");
+  font-weight: 100 900; font-style: italic; font-display: swap;
+}
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("/fonts/InstrumentSans-VF.woff2") format("woff2");
+  font-weight: 400 700; font-stretch: 75% 100%; font-display: swap;
+}
+
+/* Brand tokens (notes/ideas/book-highlights/brand.md). Dark mode must use the lifted tints. */
+:root {
+  --paper: #FBF8F3; --surface: #FFFFFF; --line: #E7E1D6;
+  --text: #1B1B20;  --muted: #5C5C66;
+  --pen: #1F4FCC;   --qalam: #8A1C2E; --on-accent: #FFFFFF;
+  color-scheme: light;
+}
+.dark {
+  --paper: #0F1115; --surface: #171A20; --line: #262A33;
+  --text: #ECE8E1;  --muted: #A0A0AB;
+  --pen: #8DA6FF;   --qalam: #E27C8D; --on-accent: #0F1115;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-paper: var(--paper); --color-surface: var(--surface); --color-line: var(--line);
+  --color-text: var(--text);   --color-muted: var(--muted);
+  --color-pen: var(--pen);     --color-qalam: var(--qalam); --color-on-accent: var(--on-accent);
+  --font-serif: "Fraunces", ui-serif, Georgia, serif;
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html { background: var(--paper); color: var(--text); }
+  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  .font-serif { font-variation-settings: "SOFT" 0, "WONK" 0; font-optical-sizing: auto; }
+  :focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
+}

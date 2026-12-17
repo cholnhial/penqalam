@@ -1,0 +1,169 @@
+name: Deploy to Linode
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# Never run two deploys at once; a newer push waits for the current one.
+concurrency:
+  group: deploy-linode-penqalam
+  cancel-in-progress: false
+
+env:
+  APP_NAME: penqalam
+  DEPLOY_PATH: /opt/penqalam
+  DOMAIN: penqalam.com
+  APP_PORT: '8092'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web app
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: |
+          go vet ./...
+          go test ./...
+
+      # Pure Go, no CGO: one static binary with the web app embedded.
+      - name: Build binary
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::7}" -o $APP_NAME .
+
+      # Boot the real binary and fetch what a browser and a link preview would.
+      - name: Smoke-test binary
+        run: |
+          PORT=8099 ./$APP_NAME > /tmp/$APP_NAME.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8099/api/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8099/api/health | grep -q "\"version\":\"${GITHUB_SHA::7}\""
+          for path in / /favicon.svg /favicon.ico /apple-touch-icon.png /icon-512.png /site.webmanifest \
+                      /og.png /og-square.png /fonts/Fraunces-VF.woff2 /logo/penqalam-lockup-stacked.svg; do
+            curl -fsS -o /dev/null "http://127.0.0.1:8099$path"
+          done
+          # Every hashed asset the page links is served.
+          for asset in $(curl -fsS http://127.0.0.1:8099/ | grep -oE '/assets/[^"]+'); do
+            curl -fsS -o /dev/null "http://127.0.0.1:8099$asset"
+          done
+          # Client-side routes get the app shell; the shell is never cached without checking.
+          curl -fsS http://127.0.0.1:8099/library | grep -q '<div id="app">'
+          curl -fsSI http://127.0.0.1:8099/ | grep -qi '^cache-control: no-cache'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/missing.js)" = 404
+          echo "Binary OK"; cat /tmp/$APP_NAME.log
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}
+          path: |
+            ${{ env.APP_NAME }}
+            deploy/
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: Deployment
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}
+
+      # Upload to a staging folder; the running binary is swapped in atomically below
+      # (copying over a running executable fails with "Text file busy").
+      - name: Copy release to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: ${{ env.APP_NAME }},deploy
+          target: ${{ env.DEPLOY_PATH }}/release
+          rm: true
+
+      - name: Install, configure nginx + TLS, restart
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          APP_NAME: ${{ env.APP_NAME }}
+          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
+          DOMAIN: ${{ env.DOMAIN }}
+          APP_PORT: ${{ env.APP_PORT }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT
+          script: |
+            set -euo pipefail
+            RELEASE="$DEPLOY_PATH/release"
+
+            # --- App user (data lives in /var/lib/penqalam via systemd's StateDirectory) ---
+            id -u "$APP_NAME" >/dev/null 2>&1 || useradd --system --home-dir "$DEPLOY_PATH" --shell /usr/sbin/nologin "$APP_NAME"
+
+            # --- Swap in the new binary atomically ---
+            # (keep the previous binary as $APP_NAME.prev for a quick manual rollback)
+            install -m 755 "$RELEASE/$APP_NAME" "$DEPLOY_PATH/$APP_NAME.new"
+            if [ -f "$DEPLOY_PATH/$APP_NAME" ]; then cp -p "$DEPLOY_PATH/$APP_NAME" "$DEPLOY_PATH/$APP_NAME.prev"; fi
+            mv -f "$DEPLOY_PATH/$APP_NAME.new" "$DEPLOY_PATH/$APP_NAME"
+
+            # --- Runtime config: localhost only, nginx is the public face ---
+            cat > "$DEPLOY_PATH/.env" << EOF
+            PORT=$APP_PORT
+            SERVER_ADDRESS=127.0.0.1
+            EOF
+            chmod 600 "$DEPLOY_PATH/.env"
+
+            # --- systemd ---
+            install -m 644 "$RELEASE/deploy/$APP_NAME.service" "/etc/systemd/system/$APP_NAME.service"
+            systemctl daemon-reload
+            systemctl enable "$APP_NAME"
+            systemctl restart "$APP_NAME"
+
+            for i in $(seq 1 30); do
+              if curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/api/health"; then echo "App is up"; break; fi
+              if [ "$i" -eq 30 ]; then
+                echo "App did not come up"; journalctl -u "$APP_NAME" -n 50 --no-pager; exit 1
+              fi
+              sleep 1
+            done
+
+            # --- nginx: add our server block to sites-available/default only if missing ---
+            SITE=/etc/nginx/sites-available/default
+            if ! grep -qE "server_name $DOMAIN[ ;]" "$SITE"; then
+              cp "$SITE" "$SITE.bak.$(date +%Y%m%d%H%M%S)"
+              { echo; sed "s/__PORT__/$APP_PORT/g" "$RELEASE/deploy/nginx/$DOMAIN.conf"; } >> "$SITE"
+              echo "Added $DOMAIN to $SITE"
+            fi
+            nginx -t
+            systemctl reload nginx
+
+            # --- TLS: certbot adds the 443 block + http→https redirect on first deploy ---
+            if [ ! -d "/etc/letsencrypt/live/$DOMAIN" ]; then
+              certbot --nginx -d "$DOMAIN" -d "www.$DOMAIN" --non-interactive --agree-tos --redirect
+              nginx -t
+              systemctl reload nginx
+            fi
+
+            systemctl is-active "$APP_NAME"
+            curl -fsS -w "\nhttps://$DOMAIN/api/health → %{http_code}\n" "https://$DOMAIN/api/health" || true

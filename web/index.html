@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Penqalam — memories in ink</title>
+<meta name="description" content="Capture the highlights and notes from the physical books you read.">
+<!-- Apply the theme before first paint: System (default) follows prefers-color-scheme;
+     a Light/Dark choice saved in Settings (localStorage "theme") overrides it. -->
+<script>
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('theme'); } catch (e) {}
+    var dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.classList.toggle('dark', dark);
+  })();
+</script>
+<link rel="preload" href="/fonts/Fraunces-VF.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/InstrumentSans-VF.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#FBF8F3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1115" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Penqalam">
+<meta property="og:title" content="Penqalam">
+<meta property="og:description" content="memories in ink">
+<meta property="og:url" content="https://penqalam.com/">
+<meta property="og:image" content="https://penqalam.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Penqalam logo and the tagline memories in ink, beside a silhouette writing with a quill by candlelight among flowers">
+<meta property="og:image" content="https://penqalam.com/og-square.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="1200">
+<meta property="og:image:alt" content="Penqalam logo and the tagline memories in ink above a candlelit desk with a silhouette writing with a quill">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://penqalam.com/og.png">
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Go binary
+/penqalam
+
+# Frontend
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+
+# Local notes symlink (lives outside the repo)
+/notes
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+*.log

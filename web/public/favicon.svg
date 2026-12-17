@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <style>.r{fill:#8A1C2E}.b{fill:#1F4FCC}@media (prefers-color-scheme:dark){.r{fill:#E27C8D}.b{fill:#8DA6FF}}</style>
+  <g transform="translate(-6.89 -11.17) scale(1.0705)">
+    <path class="r" d="M28 134H184A12 12 0 0 1 196 146V198A12 12 0 0 1 184 210H28A12 12 0 0 1 16 198V146A12 12 0 0 1 28 134Z"/>
+    <path class="b" d="M72 50H224A12 12 0 0 1 236 62V110A12 12 0 0 1 224 122H72A12 12 0 0 1 60 110V62A12 12 0 0 1 72 50Z"/>
+  </g>
+</svg>
