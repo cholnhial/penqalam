@@ -10,9 +10,10 @@ import (
 )
 
 var testFS = fstest.MapFS{
-	"index.html":          {Data: []byte("<!doctype html><title>Penqalam</title>")},
-	"favicon.svg":         {Data: []byte("<svg></svg>")},
-	"assets/index-abc.js": {Data: []byte("console.log(1)")},
+	"index.html":                        {Data: []byte("<!doctype html><title>Penqalam</title>")},
+	"favicon.svg":                       {Data: []byte("<svg></svg>")},
+	"_app/immutable/entry/start.abc.js": {Data: []byte("console.log(1)")},
+	"_app/version.json":                 {Data: []byte(`{"version":"1"}`)},
 }
 
 func get(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder {
@@ -54,8 +55,9 @@ func TestStatic(t *testing.T) {
 		{"/library", "<title>Penqalam", "no-cache", 200},             // client-side route
 		{"/books/42/highlights", "<title>Penqalam", "no-cache", 200}, // nested client-side route
 		{"/favicon.svg", "<svg>", "public, max-age=3600", 200},
-		{"/assets/index-abc.js", "console.log", "public, max-age=31536000, immutable", 200},
-		{"/assets/missing.js", "", "", 404},
+		{"/_app/immutable/entry/start.abc.js", "console.log", "public, max-age=31536000, immutable", 200},
+		{"/_app/version.json", "version", "no-cache", 200},
+		{"/_app/immutable/missing.js", "", "", 404},
 		{"/missing.png", "", "", 404},
 	}
 	for _, tc := range tests {
@@ -94,5 +96,18 @@ func TestManifestType(t *testing.T) {
 	rec := get(t, New(fsys, "dev"), "/site.webmanifest")
 	if ct := rec.Header().Get("Content-Type"); ct != "application/manifest+json" {
 		t.Fatalf("Content-Type = %q", ct)
+	}
+}
+
+type pingAPI struct{}
+
+func (pingAPI) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("pong")) })
+}
+
+func TestAPIsAreMounted(t *testing.T) {
+	rec := get(t, New(testFS, "dev", pingAPI{}), "/api/ping")
+	if rec.Code != http.StatusOK || rec.Body.String() != "pong" {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
 }

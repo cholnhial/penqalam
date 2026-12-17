@@ -86,7 +86,7 @@ func TestMessageIsValidMultipart(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &Message{
-		From:    &mail.Address{Name: "Penqalam", Address: "noreply@penqalam.com"},
+		From:    &mail.Address{Name: "Penqalam", Address: "no-reply@penqalam.com"},
 		To:      &mail.Address{Address: "reader@example.com"},
 		Subject: "Confirm your email — Penqalam", // non-ASCII must be encoded
 		Text:    r.Text,
@@ -142,7 +142,7 @@ func TestConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != 587 || c.Enabled() || c.From != "Penqalam <noreply@penqalam.com>" || c.BaseURL != "https://penqalam.com" {
+	if c.Port != 587 || c.Enabled() || c.From != "Penqalam <no-reply@penqalam.com>" || c.BaseURL != "https://penqalam.com" {
 		t.Fatalf("defaults = %+v", c)
 	}
 
@@ -192,7 +192,7 @@ func TestSMTPRequiresSTARTTLS(t *testing.T) {
 
 	port := ln.Addr().(*net.TCPAddr).Port
 	s := SMTP{Host: "127.0.0.1", Port: port, Username: "u", Password: "p", Timeout: 5 * time.Second}
-	err = s.Send(context.Background(), "noreply@penqalam.com", "reader@example.com", []byte("x"))
+	err = s.Send(context.Background(), "no-reply@penqalam.com", "reader@example.com", []byte("x"))
 	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
 		t.Fatalf("err = %v, want a STARTTLS error", err)
 	}
@@ -200,7 +200,7 @@ func TestSMTPRequiresSTARTTLS(t *testing.T) {
 
 func TestMailerLogsWhenNotConfigured(t *testing.T) {
 	var buf strings.Builder
-	from, _ := mail.ParseAddress("Penqalam <noreply@penqalam.com>")
+	from, _ := mail.ParseAddress("Penqalam <no-reply@penqalam.com>")
 	m := NewWith(from, loadTest(t), Log{W: &buf})
 	if err := m.Send(context.Background(), "reader@example.com", ResetPassword, samples[ResetPassword]); err != nil {
 		t.Fatal(err)

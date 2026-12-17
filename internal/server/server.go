@@ -16,10 +16,18 @@ func init() {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
+// API is a group of /api routes (e.g. *auth.Service).
+type API interface {
+	Routes(mux *http.ServeMux)
+}
+
 // New returns the app's handler. static is the built web app (index.html at its root);
-// version is reported by /api/health and shown in the page footer.
-func New(static fs.FS, version string) http.Handler {
+// version is reported by /api/health.
+func New(static fs.FS, version string, apis ...API) http.Handler {
 	mux := http.NewServeMux()
+	for _, api := range apis {
+		api.Routes(mux)
+	}
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version})
@@ -51,10 +59,14 @@ func spa(static fs.FS) http.Handler {
 		}
 
 		if info, err := fs.Stat(static, name); err == nil && !info.IsDir() {
-			if strings.HasPrefix(name, "assets/") {
-				// Vite puts a content hash in every file name under assets/.
+			switch {
+			case strings.HasPrefix(name, "_app/immutable/"):
+				// SvelteKit puts a content hash in every file name here.
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			} else {
+			case name == "_app/version.json":
+				// Polled by the app to notice a new deploy.
+				w.Header().Set("Cache-Control", "no-cache")
+			default:
 				w.Header().Set("Cache-Control", "public, max-age=3600")
 			}
 			files.ServeHTTP(w, r)

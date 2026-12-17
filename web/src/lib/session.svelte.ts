@@ -1,0 +1,40 @@
+import { redirect } from '@sveltejs/kit'
+import { api, ApiError } from './api'
+
+export type User = { email: string; emailVerified: boolean }
+
+// The signed-in user, shared by every page. Loaded once from /api/auth/me, then kept up to
+// date by login and logout.
+export const session = $state<{ user: User | null; loaded: boolean }>({ user: null, loaded: false })
+
+export async function loadSession(): Promise<User | null> {
+  if (session.loaded) return session.user
+  try {
+    const res = await api<{ user: User }>('GET', '/auth/me')
+    session.user = res.user
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 401) throw e
+    session.user = null
+  }
+  session.loaded = true
+  return session.user
+}
+
+export function signedIn(user: User) {
+  session.user = user
+  session.loaded = true
+}
+
+export async function signOut() {
+  try {
+    await api('POST', '/auth/logout')
+  } finally {
+    session.user = null
+    session.loaded = true
+  }
+}
+
+/** For load functions of pages that only make sense signed out (login, register). */
+export async function redirectIfSignedIn() {
+  if (await loadSession()) redirect(307, '/')
+}

@@ -4,18 +4,28 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite dev",
     "build": "vite build && touch dist/.gitkeep",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json"
+    "prepare": "svelte-kit sync || echo ''",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {
+    "@internationalized/date": "^3.12.4",
+    "@lucide/svelte": "^1.94.0",
+    "@sveltejs/adapter-static": "^3.0.11",
+    "@sveltejs/kit": "^2.70.4",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
-    "@tsconfig/svelte": "^5.0.9",
+    "bits-ui": "^2.24.1",
+    "clsx": "^2.1.1",
     "svelte": "^5.61.1",
     "svelte-check": "^4.8.1",
+    "svelte-sonner": "^1.2.3",
+    "tailwind-merge": "^3.7.3",
+    "tailwind-variants": "^3.3.1",
     "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.5.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.4"
   }

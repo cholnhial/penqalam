@@ -14,8 +14,9 @@ install: ## Install frontend dependencies
 dev: ## Go API on :8080 + Vite dev server on :5173 (open http://localhost:5173)
 	@trap 'kill 0' EXIT; $(MAKE) -s dev-api & $(MAKE) -s dev-web & wait
 
+# The browser talks to Vite on :5173, so links in (logged) emails and the allowed Origin use it.
 dev-api:
-	go run .
+	APP_BASE_URL=http://localhost:5173 go run .
 
 dev-web:
 	cd web && npm run dev
@@ -27,7 +28,7 @@ build: web ## Build the single binary with the frontend embedded → ./penqalam
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o penqalam .
 
 run: build ## Build and run the binary → http://localhost:8080
-	./penqalam
+	APP_BASE_URL=http://localhost:8080 ./penqalam
 
 test: ## Go vet + tests
 	go vet ./...

@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cholnhial/penqalam/internal/auth"
+	"github.com/cholnhial/penqalam/internal/db"
 	"github.com/cholnhial/penqalam/internal/mail"
 	"github.com/cholnhial/penqalam/internal/server"
 	"github.com/cholnhial/penqalam/web"
@@ -22,7 +24,13 @@ import (
 var version = "dev"
 
 func main() {
-	mailer, err := newMailer()
+	mailCfg, err := mail.ConfigFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	// mail.New parses every email template, so a broken one stops startup rather than the
+	// first signup.
+	mailer, err := mail.New(mailCfg)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -41,6 +49,22 @@ func main() {
 		}
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	dataDir := getenv("DATA_DIR", "data")
+	database, err := db.Open(ctx, dataDir)
+	if err != nil {
+		log.Fatalf("database: %v", err)
+	}
+	defer database.Close()
+
+	authSvc, err := auth.New(database, mailer, auth.Config{BaseURL: mailCfg.BaseURL})
+	if err != nil {
+		log.Fatal(err)
+	}
+	go authSvc.RunCleanup(ctx, time.Hour)
+
 	port := getenv("PORT", "8080")
 	addr := net.JoinHostPort(os.Getenv("SERVER_ADDRESS"), port)
 
@@ -51,18 +75,16 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(static, version),
+		Handler:           server.New(static, version, authSvc),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	go func() {
-		log.Printf("penqalam %s listening on %s; mail: %s", version, addr, mailer.Describe())
+		log.Printf("penqalam %s listening on %s; base URL %s; data in %s; mail: %s",
+			version, addr, mailCfg.BaseURL, dataDir, mailer.Describe())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
@@ -75,16 +97,6 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
-}
-
-// newMailer loads mail settings and parses every email template, so a bad setting or a
-// broken template stops startup rather than the first signup.
-func newMailer() (*mail.Mailer, error) {
-	cfg, err := mail.ConfigFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	return mail.New(cfg)
 }
 
 func mailTest(m *mail.Mailer, to string) {

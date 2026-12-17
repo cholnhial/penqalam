@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Penqalam — memories in ink</title>
 <meta name="description" content="Capture the highlights and notes from the physical books you read.">
 <!-- Apply the theme before first paint: System (default) follows prefers-color-scheme;
      a Light/Dark choice saved in Settings (localStorage "theme") overrides it. -->
@@ -39,9 +38,9 @@
 <meta property="og:image:alt" content="Penqalam logo and the tagline memories in ink above a candlelit desk with a silhouette writing with a quill">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://penqalam.com/og.png">
+%sveltekit.head%
 </head>
-<body>
-<div id="app"></div>
-<script type="module" src="/src/main.ts"></script>
+<body data-sveltekit-preload-data="hover">
+<div style="display: contents">%sveltekit.body%</div>
 </body>
 </html>

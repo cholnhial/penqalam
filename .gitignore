@@ -14,3 +14,7 @@ web/dist/*
 .vscode/
 .DS_Store
 *.log
+
+# Local database (DATA_DIR)
+/data/
+web/.svelte-kit/

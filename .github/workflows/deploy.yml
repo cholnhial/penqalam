@@ -51,27 +51,49 @@ jobs:
       - name: Build binary
         run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::7}" -o $APP_NAME .
 
-      # Boot the real binary and fetch what a browser and a link preview would.
+      # Boot the real binary and fetch what a browser and a link preview would, then run the
+      # whole account flow against it (mail is logged, not sent, so the link is read from the log).
       - name: Smoke-test binary
         run: |
-          PORT=8099 ./$APP_NAME > /tmp/$APP_NAME.log 2>&1 &
-          for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8099/api/health && break; sleep 1; done
-          curl -fsS http://127.0.0.1:8099/api/health | grep -q "\"version\":\"${GITHUB_SHA::7}\""
+          LOG=/tmp/$APP_NAME.log
+          trap 'echo "--- server log ---"; cat $LOG' EXIT
+          B=http://127.0.0.1:8099
+          PORT=8099 DATA_DIR=$(mktemp -d) APP_BASE_URL=$B ./$APP_NAME > $LOG 2>&1 &
+          for i in $(seq 1 30); do curl -fsS -o /dev/null $B/api/health && break; sleep 1; done
+          curl -fsS $B/api/health | grep -q "\"version\":\"${GITHUB_SHA::7}\""
           for path in / /favicon.svg /favicon.ico /apple-touch-icon.png /icon-512.png /site.webmanifest \
-                      /og.png /og-square.png /fonts/Fraunces-VF.woff2 /logo/penqalam-lockup-stacked.svg; do
-            curl -fsS -o /dev/null "http://127.0.0.1:8099$path"
+                      /og.png /og-square.png /fonts/Fraunces-VF.woff2 /logo/penqalam-lockup-stacked.svg \
+                      /logo/penqalam-symbol.svg /_app/version.json; do
+            curl -fsS -o /dev/null "$B$path"
           done
-          # Every hashed asset the page links is served.
-          for asset in $(curl -fsS http://127.0.0.1:8099/ | grep -oE '/assets/[^"]+'); do
-            curl -fsS -o /dev/null "http://127.0.0.1:8099$asset"
-          done
+          # Every hashed asset the page links is served, and cached for good.
+          ASSETS=$(curl -fsS $B/ | grep -oE '/_app/immutable/[^"]+' | sort -u)
+          test -n "$ASSETS"
+          for asset in $ASSETS; do curl -fsS -o /dev/null "$B$asset"; done
+          curl -fsSI "$B$(echo "$ASSETS" | head -1)" | grep -qi '^cache-control: public, max-age=31536000, immutable'
           # Client-side routes get the app shell; the shell is never cached without checking.
-          curl -fsS http://127.0.0.1:8099/library | grep -q '<div id="app">'
-          curl -fsSI http://127.0.0.1:8099/ | grep -qi '^cache-control: no-cache'
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/missing.js)" = 404
+          curl -fsS $B/library | grep -q 'sveltekit'
+          curl -fsSI $B/ | grep -qi '^cache-control: no-cache'
+          test "$(curl -s -o /dev/null -w '%{http_code}' $B/missing.js)" = 404
+
+          # Accounts: register → unconfirmed login refused → confirm → login → me → logout.
+          J='Content-Type: application/json'
+          CREDS='{"email":"ci@example.com","password":"ci password"}'
+          code() { curl -s -o /tmp/body -w '%{http_code}' "$@"; }
+          test "$(code -H "$J" -d "$CREDS" $B/api/auth/register)" = 201
+          test "$(code -H "$J" -d "$CREDS" $B/api/auth/login)" = 403 && grep -q email_unverified /tmp/body
+          TOKEN=$(grep -oE 'verify\?token=[A-Za-z0-9_-]+' $LOG | tail -1 | cut -d= -f2)
+          test -n "$TOKEN"
+          test "$(code -H "$J" -d "{\"token\":\"$TOKEN\"}" $B/api/auth/verify)" = 200
+          test "$(code -c /tmp/jar -H "$J" -d "$CREDS" $B/api/auth/login)" = 200
+          test "$(code -b /tmp/jar $B/api/auth/me)" = 200 && grep -q '"emailVerified":true' /tmp/body
+          test "$(code -b /tmp/jar -c /tmp/jar -X POST $B/api/auth/logout)" = 204
+          test "$(code -b /tmp/jar $B/api/auth/me)" = 401
+          test "$(code -H "$J" -H 'Origin: https://evil.example' -d "$CREDS" $B/api/auth/login)" = 403
+
           # Every email template renders inside the binary (no MAIL_HOST here, so it is only logged).
           ./$APP_NAME mail-test ci@example.com 2>&1 | grep -q 'Subject: Penqalam mail test'
-          echo "Binary OK"; cat /tmp/$APP_NAME.log
+          echo "Binary OK"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -111,7 +133,7 @@ jobs:
           DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
           DOMAIN: ${{ env.DOMAIN }}
           APP_PORT: ${{ env.APP_PORT }}
-          # SMTP relay (Mailjet). Port defaults to 587 in the app; sender to noreply@penqalam.com.
+          # SMTP relay (Mailjet). Port defaults to 587 in the app; sender to no-reply@penqalam.com.
           MAIL_HOST: ${{ secrets.MAIL_HOST }}
           MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
           MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
@@ -146,6 +168,8 @@ jobs:
             {
               echo "PORT=$APP_PORT"
               echo "SERVER_ADDRESS=127.0.0.1"
+              echo "APP_BASE_URL=https://$DOMAIN"
+              echo "DATA_DIR=/var/lib/$APP_NAME"
               echo "MAIL_HOST=$MAIL_HOST"
               echo "MAIL_USERNAME=$MAIL_USERNAME"
               echo "MAIL_PASSWORD=$MAIL_PASSWORD"

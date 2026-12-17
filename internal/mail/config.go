@@ -13,7 +13,7 @@ type Config struct {
 	Port     int    // MAIL_PORT, default 587 (STARTTLS); 465 uses implicit TLS
 	Username string // MAIL_USERNAME
 	Password string // MAIL_PASSWORD
-	From     string // MAIL_FROM, default "Penqalam <noreply@penqalam.com>"
+	From     string // MAIL_FROM, default "Penqalam <no-reply@penqalam.com>"
 	BaseURL  string // APP_BASE_URL, default https://penqalam.com; used for links in emails
 }
 
@@ -24,7 +24,7 @@ func ConfigFromEnv() (Config, error) {
 		Port:     587,
 		Username: os.Getenv("MAIL_USERNAME"),
 		Password: os.Getenv("MAIL_PASSWORD"),
-		From:     envOr("MAIL_FROM", "Penqalam <noreply@penqalam.com>"),
+		From:     envOr("MAIL_FROM", "Penqalam <no-reply@penqalam.com>"),
 		BaseURL:  envOr("APP_BASE_URL", "https://penqalam.com"),
 	}
 	if p := os.Getenv("MAIL_PORT"); p != "" {

@@ -7,12 +7,19 @@ Design notes, brand and logo sources live outside this repo, in the `ideas/book-
 notes folder.
 
 ## Stack
-- **Backend:** Go (stdlib so far), single static binary, `CGO_ENABLED=0`.
-- **Frontend:** Svelte 5 + Vite + Tailwind CSS v4 in `web/`, built into `web/dist` and embedded
-  via `web/embed.go`.
+- **Backend:** Go, single static binary (`CGO_ENABLED=0`), SQLite through the pure-Go
+  `modernc.org/sqlite` driver, argon2id passwords.
+  - `internal/db`: opens the database (WAL) and applies `migrations/NNNN_*.sql` in order.
+  - `internal/auth`: register, confirm email, log in/out, password reset, sessions.
+  - `internal/mail`: SMTP and email templates.
+  - `internal/server`: routes and the embedded single-page app.
+- **Frontend:** SvelteKit 2 in SPA mode (adapter-static, no SSR) + Tailwind CSS v4 +
+  shadcn-svelte components (copied into `web/src/lib/components/ui`, restyled through the brand
+  tokens in `web/src/app.css`). Built into `web/dist` and embedded via `web/embed.go`.
 
 ## Develop
-Needs Go ≥ 1.22 and Node ≥ 20.19.
+Needs Go (any version from 1.21 on; `go.mod` pins the toolchain and Go downloads it) and
+Node ≥ 20.19.
 
 ```bash
 make install   # npm ci in web/
@@ -26,12 +33,24 @@ Environment:
 | Variable | Default | |
 |---|---|---|
 | `PORT` | `8080` | |
+| `DATA_DIR` | `./data` | SQLite database; the server uses `/var/lib/penqalam` |
 | `SERVER_ADDRESS` | all interfaces | the server sets `127.0.0.1` |
 | `MAIL_HOST` | unset | SMTP relay; when unset, emails are printed to the log instead (development) |
 | `MAIL_PORT` | `587` | STARTTLS is required; `465` uses implicit TLS |
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | unset | SMTP credentials |
-| `MAIL_FROM` | `Penqalam <noreply@penqalam.com>` | |
-| `APP_BASE_URL` | `https://penqalam.com` | used for links in emails |
+| `MAIL_FROM` | `Penqalam <no-reply@penqalam.com>` | |
+| `APP_BASE_URL` | `https://penqalam.com` | links in emails, the only Origin allowed on API writes, and `Secure` cookies when https |
+
+## Accounts
+Email + password. A new account must confirm its email before it can log in; login with the
+right password but an unconfirmed email answers `403 email_unverified`, and the page offers a new
+link. Confirmation links last 24 hours, reset links 1 hour; both work once. Resetting a password
+signs out every device. Sessions are an HttpOnly cookie (`penqalam_session`, 30 days, extended
+when used). Login, registration and email requests are rate-limited per IP, and each address gets
+at most one email per minute per kind.
+
+API (`/api/auth/…`, JSON): `register`, `login`, `logout`, `me`, `verify`, `resend-verification`,
+`forgot-password`, `reset-password`. Errors are `{"error": "<code>", "message": "<for people>"}`.
 
 ## Email
 Templates live in `internal/mail/templates/` and are compiled into the binary. Each email is a

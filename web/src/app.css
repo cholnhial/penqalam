@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Self-hosted, Latin-subset variable fonts (SIL OFL; licences in /fonts). */
@@ -18,31 +19,85 @@
   font-weight: 400 700; font-stretch: 75% 100%; font-display: swap;
 }
 
-/* Brand tokens (notes/ideas/book-highlights/brand.md). Dark mode must use the lifted tints. */
+/* Brand tokens (notes/ideas/book-highlights/brand.md). Dark mode must use the lifted tints.
+   shadcn-svelte components read the semantic names further down, which map onto these. */
 :root {
-  --paper: #FBF8F3; --surface: #FFFFFF; --line: #E7E1D6;
-  --text: #1B1B20;  --muted: #5C5C66;
-  --pen: #1F4FCC;   --qalam: #8A1C2E; --on-accent: #FFFFFF;
+  --paper: #FBF8F3; --surface: #FFFFFF; --subtle: #F3EEE5; --line: #E7E1D6;
+  --ink: #1B1B20;   --ink-muted: #5C5C66;
+  --pen: #1F4FCC;   --qalam: #8A1C2E;  --on-accent: #FFFFFF;
   color-scheme: light;
 }
 .dark {
-  --paper: #0F1115; --surface: #171A20; --line: #262A33;
-  --text: #ECE8E1;  --muted: #A0A0AB;
-  --pen: #8DA6FF;   --qalam: #E27C8D; --on-accent: #0F1115;
+  --paper: #0F1115; --surface: #171A20; --subtle: #1D2129; --line: #262A33;
+  --ink: #ECE8E1;   --ink-muted: #A0A0AB;
+  --pen: #8DA6FF;   --qalam: #E27C8D;  --on-accent: #0F1115;
   color-scheme: dark;
 }
 
+:root, .dark {
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --popover: var(--surface);
+  --popover-foreground: var(--ink);
+  --primary: var(--pen);
+  --primary-foreground: var(--on-accent);
+  --secondary: var(--subtle);
+  --secondary-foreground: var(--ink);
+  --muted: var(--subtle);
+  --muted-foreground: var(--ink-muted);
+  --accent: var(--subtle);
+  --accent-foreground: var(--ink);
+  /* qalam red is the destructive colour, so deletes are unmistakable. */
+  --destructive: var(--qalam);
+  --border: var(--line);
+  --input: var(--line);
+  --ring: var(--pen);
+  --radius: 0.625rem;
+}
+
 @theme inline {
-  --color-paper: var(--paper); --color-surface: var(--surface); --color-line: var(--line);
-  --color-text: var(--text);   --color-muted: var(--muted);
-  --color-pen: var(--pen);     --color-qalam: var(--qalam); --color-on-accent: var(--on-accent);
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-pen: var(--pen);
+  --color-qalam: var(--qalam);
+  --color-on-accent: var(--on-accent);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
   --font-serif: "Fraunces", ui-serif, Georgia, serif;
   --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
 }
 
 @layer base {
-  html { background: var(--paper); color: var(--text); }
-  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  * { @apply border-border outline-ring/50; }
+  html { background: var(--background); color: var(--foreground); }
+  body { @apply bg-background text-foreground font-sans antialiased; }
   .font-serif { font-variation-settings: "SOFT" 0, "WONK" 0; font-optical-sizing: auto; }
-  :focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
 }
