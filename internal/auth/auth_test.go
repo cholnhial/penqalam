@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cholnhial/penqalam/internal/db"
+	"github.com/cholnhial/penqalam/internal/httpx"
 	"github.com/cholnhial/penqalam/internal/mail"
 )
 
@@ -330,7 +331,7 @@ func TestWriteGuards(t *testing.T) {
 	expect(t, h.do("POST", "/api/auth/login", creds("a@example.com", "a password"), nil, "Origin", "https://evil.example"), http.StatusForbidden, "bad_origin")
 	expect(t, h.do("POST", "/api/auth/login", creds("a@example.com", "a password"), nil, "Origin", "https://penqalam.com"), http.StatusUnauthorized, "invalid_credentials")
 	expect(t, h.do("POST", "/api/auth/login", creds("a@example.com", "a password"), nil, "Content-Type", "text/plain"), http.StatusUnsupportedMediaType, "bad_request")
-	expect(t, h.do("POST", "/api/auth/login", map[string]string{"email": strings.Repeat("a", maxBody)}, nil), http.StatusBadRequest, "bad_request")
+	expect(t, h.do("POST", "/api/auth/login", map[string]string{"email": strings.Repeat("a", httpx.MaxBody)}, nil), http.StatusBadRequest, "bad_request")
 }
 
 func TestLoginRateLimit(t *testing.T) {
@@ -341,19 +342,6 @@ func TestLoginRateLimit(t *testing.T) {
 	expect(t, h.do("POST", "/api/auth/login", creds("a@example.com", "a password"), nil), http.StatusTooManyRequests, "too_many_requests")
 	h.clock.advance(time.Minute)
 	expect(t, h.do("POST", "/api/auth/login", creds("a@example.com", "a password"), nil), http.StatusUnauthorized, "invalid_credentials")
-}
-
-func TestClientIP(t *testing.T) {
-	r := httptest.NewRequest("GET", "/", nil)
-	r.RemoteAddr = "127.0.0.1:5000"
-	r.Header.Set("X-Real-IP", "203.0.113.9")
-	if got := clientIP(r); got != "203.0.113.9" {
-		t.Errorf("behind nginx: %s", got)
-	}
-	r.RemoteAddr = "198.51.100.7:5000" // not loopback: the header is ignored
-	if got := clientIP(r); got != "198.51.100.7" {
-		t.Errorf("direct: %s", got)
-	}
 }
 
 func TestPasswordHashing(t *testing.T) {

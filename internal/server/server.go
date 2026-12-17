@@ -103,6 +103,8 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("X-Frame-Options", "DENY")
+		// The camera is for scanning barcodes and photographing pages, on our own pages only.
+		h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
 		next.ServeHTTP(w, r)
 	})
 }

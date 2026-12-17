@@ -10,10 +10,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/cholnhial/penqalam/internal/auth"
+	"github.com/cholnhial/penqalam/internal/backup"
+	"github.com/cholnhial/penqalam/internal/books"
+	"github.com/cholnhial/penqalam/internal/catalog"
 	"github.com/cholnhial/penqalam/internal/db"
 	"github.com/cholnhial/penqalam/internal/mail"
 	"github.com/cholnhial/penqalam/internal/server"
@@ -35,7 +39,11 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// penqalam mail-test <address>: send one test email with the current settings and exit.
+	dataDir := getenv("DATA_DIR", "data")
+
+	// Subcommands:
+	//   penqalam mail-test <address>  send one test email with the current settings
+	//   penqalam backup               snapshot the database into DATA_DIR/backups (keeps 14)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "mail-test":
@@ -44,15 +52,17 @@ func main() {
 			}
 			mailTest(mailer, os.Args[2])
 			return
+		case "backup":
+			runBackup(dataDir)
+			return
 		default:
-			log.Fatalf("unknown command %q (commands: mail-test)", os.Args[1])
+			log.Fatalf("unknown command %q (commands: mail-test, backup)", os.Args[1])
 		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	dataDir := getenv("DATA_DIR", "data")
 	database, err := db.Open(ctx, dataDir)
 	if err != nil {
 		log.Fatalf("database: %v", err)
@@ -65,6 +75,20 @@ func main() {
 	}
 	go authSvc.RunCleanup(ctx, time.Hour)
 
+	// Book catalogs; empty settings mean the public APIs. Tests point the base URLs at a fake
+	// or dead server.
+	cat := catalog.New(catalog.Config{
+		OpenLibraryURL:   os.Getenv("OPENLIBRARY_BASE_URL"),
+		OpenLibraryCover: os.Getenv("OPENLIBRARY_COVERS_URL"),
+		GoogleBooksURL:   os.Getenv("GOOGLE_BOOKS_BASE_URL"),
+		GoogleBooksCover: os.Getenv("GOOGLE_BOOKS_COVERS_URL"),
+		GoogleBooksKey:   os.Getenv("GOOGLE_BOOKS_API_KEY"),
+		UserAgent:        "Penqalam/" + version + " (+https://penqalam.com)",
+		CacheDir:         filepath.Join(dataDir, "cache", "covers"),
+	})
+	booksSvc := books.New(database, cat, authSvc)
+	go booksSvc.RunCleanup(ctx, time.Hour)
+
 	port := getenv("PORT", "8080")
 	addr := net.JoinHostPort(os.Getenv("SERVER_ADDRESS"), port)
 
@@ -75,7 +99,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(static, version, authSvc),
+		Handler:           server.New(static, version, authSvc, booksSvc),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -83,8 +107,8 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("penqalam %s listening on %s; base URL %s; data in %s; mail: %s",
-			version, addr, mailCfg.BaseURL, dataDir, mailer.Describe())
+		log.Printf("penqalam %s listening on %s; base URL %s; data in %s; mail: %s; catalogs: %s",
+			version, addr, mailCfg.BaseURL, dataDir, mailer.Describe(), cat.Sources())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
@@ -108,6 +132,21 @@ func mailTest(m *mail.Mailer, to string) {
 		log.Fatalf("mail-test: %v", err)
 	}
 	log.Print("sent")
+}
+
+func runBackup(dataDir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	database, err := db.Open(ctx, dataDir)
+	if err != nil {
+		log.Fatalf("database: %v", err)
+	}
+	defer database.Close()
+	path, err := backup.Run(ctx, database, filepath.Join(dataDir, "backups"), 14, time.Now())
+	if err != nil {
+		log.Fatalf("backup: %v", err)
+	}
+	log.Printf("backup written to %s", path)
 }
 
 func getenv(key, fallback string) string {

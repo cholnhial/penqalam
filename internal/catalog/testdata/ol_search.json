@@ -1,0 +1,5 @@
+{"numFound": 606, "start": 0, "docs": [
+ {"author_name": ["Kazuo Ishiguro"], "cover_i": 95742, "first_publish_year": 1989, "key": "/works/OL59048W", "title": "The Remains of the Day",
+  "editions": {"numFound": 87, "start": 0, "docs": [{"key": "/books/OL7856480M", "title": "Remains of the Day", "cover_i": 95742, "publisher": ["Faber Faber Inc"], "publish_date": ["July 1996"], "isbn": ["0140144323", "9780571154913", "0571154913", "9780140144321"]}]}},
+ {"author_name": ["Someone Else"], "first_publish_year": 2000, "key": "/works/OL1W", "title": "A Book Without Editions"}
+]}

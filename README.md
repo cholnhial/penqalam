@@ -40,6 +40,8 @@ Environment:
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | unset | SMTP credentials |
 | `MAIL_FROM` | `Penqalam <no-reply@penqalam.com>` | |
 | `APP_BASE_URL` | `https://penqalam.com` | links in emails, the only Origin allowed on API writes, and `Secure` cookies when https |
+| `GOOGLE_BOOKS_API_KEY` | unset | enables Google Books as the second book catalog; without it only Open Library is used |
+| `OPENLIBRARY_BASE_URL`, `OPENLIBRARY_COVERS_URL`, `GOOGLE_BOOKS_BASE_URL`, `GOOGLE_BOOKS_COVERS_URL` | the public APIs | for tests (CI points Open Library at a closed port) |
 
 ## Accounts
 Email + password. A new account must confirm its email before it can log in; login with the
@@ -51,6 +53,44 @@ at most one email per minute per kind.
 
 API (`/api/auth/…`, JSON): `register`, `login`, `logout`, `me`, `verify`, `resend-verification`,
 `forgot-password`, `reset-password`. Errors are `{"error": "<code>", "message": "<for people>"}`.
+
+## Books
+Add a book by scanning its barcode (the phone camera reads the EAN-13 on the back; the
+browser's `BarcodeDetector` where it supports EAN-13, otherwise ZXing compiled to WebAssembly,
+bundled with the app) or by searching by title. The Go server looks books up in **Open Library**
+first and **Google Books** second (when it errors or finds nothing), caches answers in memory,
+and proxies covers through `/api/covers/{ol|gb}/{id}`, cached on disk in `DATA_DIR/cache/covers`.
+Browsers never contact either catalog. Requests send only the ISBN or the search text, with
+`User-Agent: Penqalam/<version> (+https://penqalam.com)`; errors are logged without the URL, so
+the API key and search text stay out of the log.
+
+When every catalog is failing (down, rate-limited, out of quota) and only then, the app offers
+to add the book by hand. Such a book gets a random cloth-coloured cover and a "Failed to fetch
+book info" alert; tapping it (or **Refresh book info** in the book's `⋯` menu) looks it up again
+(by ISBN if it has one, otherwise by title and author, accepting only a matching title).
+
+API (`/api/…`, signed in): `GET catalog/search?q=`, `GET catalog/isbn/{isbn}`,
+`GET covers/{src}/{id}?size=S|M|L`, `GET books`, `POST books` (`{info}` from a catalog result or
+`{manual: {title, author, isbn}}`; `409 already_added` returns the existing book), `GET books/{id}`,
+`POST books/{id}/refresh`, `DELETE books/{id}`. `503 catalog_unavailable` means every catalog failed.
+
+## Backups
+`penqalam backup` writes a consistent snapshot of the database (`VACUUM INTO`, safe while the
+server runs) to `DATA_DIR/backups/penqalam-YYYYMMDD-HHMMSS.db` and keeps the newest 14. On the
+server `penqalam-backup.timer` runs it nightly at about 03:30 (`systemctl list-timers penqalam-backup`;
+run one now with `systemctl start penqalam-backup`). Backups stay on the same server for now.
+
+Restore:
+
+```bash
+systemctl stop penqalam
+cd /var/lib/penqalam
+cp penqalam.db penqalam.db.before-restore           # keep what was there
+cp backups/penqalam-20261218-033012.db penqalam.db  # the snapshot to restore
+rm -f penqalam.db-wal penqalam.db-shm
+chown penqalam:penqalam penqalam.db && chmod 600 penqalam.db
+systemctl start penqalam
+```
 
 ## Email
 Templates live in `internal/mail/templates/` and are compiled into the binary. Each email is a
@@ -70,13 +110,14 @@ sudo bash -c 'set -a; . /opt/penqalam/.env; set +a; /opt/penqalam/penqalam mail-
 
 ## Deploy
 Every push to `main` runs `.github/workflows/deploy.yml`: build and test, smoke-test the binary,
-then copy it over SSH to the server, install the systemd unit (`deploy/penqalam.service`), add the
+then copy it over SSH to the server, install the systemd units (`deploy/penqalam.service`, and the
+nightly backup `deploy/penqalam-backup.{service,timer}`), add the
 nginx block (`deploy/nginx/penqalam.com.conf`) if missing, and get a Let's Encrypt certificate on
 the first run. The app listens on `127.0.0.1:8092` behind nginx.
 
 Repository setup: an environment named **Deployment** with the secrets `SSH_HOST`, `SSH_USER`
 (root, or a user that can manage systemd and nginx), `SSH_PRIVATE_KEY`, and `MAIL_HOST`,
-`MAIL_USERNAME`, `MAIL_PASSWORD` (written to `/opt/penqalam/.env`, root-only). DNS for
+`MAIL_USERNAME`, `MAIL_PASSWORD`, `GOOGLE_BOOKS_API_KEY` (written to `/opt/penqalam/.env`, root-only). DNS for
 `penqalam.com` must point at the server before the first deploy; `www.penqalam.com` is added to
 the certificate on the first deploy after its DNS record exists.
 

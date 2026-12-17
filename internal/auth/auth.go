@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cholnhial/penqalam/internal/httpx"
 	"github.com/cholnhial/penqalam/internal/mail"
 )
 
@@ -51,7 +52,7 @@ type Service struct {
 	origin   string
 	secure   bool
 	now      func() time.Time
-	limits   *limiter
+	limits   *httpx.Limiter
 	cooldown *cooldown
 }
 
@@ -81,21 +82,24 @@ func New(db *sql.DB, mailer Mailer, cfg Config) (*Service, error) {
 		origin:   u.Scheme + "://" + u.Host,
 		secure:   u.Scheme == "https",
 		now:      now,
-		limits:   newLimiter(),
+		limits:   httpx.NewLimiter(),
 		cooldown: newCooldown(),
 	}, nil
 }
 
+// Origin is the scheme://host that API writes must come from.
+func (s *Service) Origin() string { return s.origin }
+
 // Routes registers the auth API on mux.
 func (s *Service) Routes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/auth/register", s.write(s.handleRegister))
-	mux.HandleFunc("POST /api/auth/login", s.write(s.handleLogin))
-	mux.HandleFunc("POST /api/auth/logout", s.write(s.handleLogout))
+	mux.HandleFunc("POST /api/auth/register", s.guard(s.handleRegister))
+	mux.HandleFunc("POST /api/auth/login", s.guard(s.handleLogin))
+	mux.HandleFunc("POST /api/auth/logout", s.guard(s.handleLogout))
 	mux.HandleFunc("GET /api/auth/me", s.RequireUser(s.handleMe))
-	mux.HandleFunc("POST /api/auth/verify", s.write(s.handleVerify))
-	mux.HandleFunc("POST /api/auth/resend-verification", s.write(s.handleResend))
-	mux.HandleFunc("POST /api/auth/forgot-password", s.write(s.handleForgot))
-	mux.HandleFunc("POST /api/auth/reset-password", s.write(s.handleReset))
+	mux.HandleFunc("POST /api/auth/verify", s.guard(s.handleVerify))
+	mux.HandleFunc("POST /api/auth/resend-verification", s.guard(s.handleResend))
+	mux.HandleFunc("POST /api/auth/forgot-password", s.guard(s.handleForgot))
+	mux.HandleFunc("POST /api/auth/reset-password", s.guard(s.handleReset))
 }
 
 // RunCleanup deletes expired sessions and tokens and forgets idle rate limits, every interval,
@@ -112,7 +116,7 @@ func (s *Service) RunCleanup(ctx context.Context, interval time.Duration) {
 			if err := s.store.deleteExpired(ctx, now); err != nil && ctx.Err() == nil {
 				log.Printf("auth cleanup: %v", err)
 			}
-			s.limits.prune(now.Add(-time.Hour))
+			s.limits.Prune(now.Add(-time.Hour))
 			s.cooldown.prune(now.Add(-emailCooldown))
 		}
 	}
@@ -137,7 +141,7 @@ func (s *Service) RequireUser(next http.HandlerFunc) http.HandlerFunc {
 			if !errors.Is(err, errNotFound) {
 				log.Printf("auth: session lookup: %v", err)
 			}
-			writeError(w, http.StatusUnauthorized, "unauthenticated", "Please log in.")
+			httpx.Error(w, http.StatusUnauthorized, "unauthenticated", "Please log in.")
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))

@@ -1,0 +1,3 @@
+{"totalItems": 1, "items": [{"id": "abcDEF12345", "volumeInfo": {"title": "The Remains of the Day", "authors": ["Kazuo Ishiguro"], "publisher": "Vintage", "publishedDate": "1990", "pageCount": 245,
+ "industryIdentifiers": [{"type": "ISBN_10", "identifier": "0679731725"}, {"type": "ISBN_13", "identifier": "9780679731726"}],
+ "imageLinks": {"thumbnail": "http://books.google.com/books/content?id=abcDEF12345&printsec=frontcover&img=1&zoom=1&source=gbs_api"}}}]}

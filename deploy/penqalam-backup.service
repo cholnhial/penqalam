@@ -1,0 +1,27 @@
+[Unit]
+Description=Penqalam nightly database backup
+After=penqalam.service
+
+[Service]
+Type=oneshot
+User=penqalam
+Group=penqalam
+WorkingDirectory=/opt/penqalam
+EnvironmentFile=/opt/penqalam/.env
+# Writes DATA_DIR/backups/penqalam-YYYYMMDD-HHMMSS.db and keeps the newest 14.
+ExecStart=/opt/penqalam/penqalam backup
+StandardOutput=journal
+StandardError=journal
+
+StateDirectory=penqalam
+StateDirectoryMode=0750
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

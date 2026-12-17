@@ -6,12 +6,14 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    /** The whole error body, for errors that carry more (e.g. already_added has the book). */
+    public data: Record<string, unknown> = {},
   ) {
     super(message)
   }
 }
 
-export async function api<T = unknown>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
   let res: Response
   try {
     res = await fetch('/api' + path, {
@@ -36,6 +38,7 @@ export async function api<T = unknown>(method: 'GET' | 'POST', path: string, bod
       res.status,
       typeof data.error === 'string' ? data.error : 'unknown',
       typeof data.message === 'string' ? data.message : 'Something went wrong. Try again in a moment.',
+      data,
     )
   }
   return data as T

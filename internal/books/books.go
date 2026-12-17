@@ -1,0 +1,427 @@
+// Package books is the library API: look books up in the catalogs, add them (from a catalog
+// result, or typed in when every catalog is failing), open, refresh and delete them, and
+// serve their covers.
+package books
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"math/rand/v2"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/cholnhial/penqalam/internal/auth"
+	"github.com/cholnhial/penqalam/internal/catalog"
+	"github.com/cholnhial/penqalam/internal/httpx"
+)
+
+// Catalog is the book lookup the service needs; *catalog.Client implements it.
+type Catalog interface {
+	ByISBN(ctx context.Context, isbn string) (*catalog.Info, error)
+	Search(ctx context.Context, q string) ([]catalog.Info, error)
+	Cover(ctx context.Context, src, id, size string) ([]byte, string, error)
+}
+
+// CoverColors are muted book-cloth colours for books shown without a cover image.
+var CoverColors = []string{"#2B3F6B", "#6B2333", "#3F5A48", "#5A4A3F", "#4A3F6B", "#2F5A5A", "#6B5A23"}
+
+type Service struct {
+	store  store
+	cat    Catalog
+	auth   *auth.Service
+	limits *httpx.Limiter
+	now    func() time.Time
+}
+
+func New(db *sql.DB, cat Catalog, authSvc *auth.Service) *Service {
+	return &Service{store: store{db: db}, cat: cat, auth: authSvc, limits: httpx.NewLimiter(), now: time.Now}
+}
+
+func (s *Service) Routes(mux *http.ServeMux) {
+	user := s.auth.RequireUser
+	write := func(h http.HandlerFunc) http.HandlerFunc { return httpx.Guard(s.auth.Origin(), user(h)) }
+
+	mux.HandleFunc("GET /api/catalog/search", user(s.handleSearch))
+	mux.HandleFunc("GET /api/catalog/isbn/{isbn}", user(s.handleISBN))
+	mux.HandleFunc("GET /api/covers/{src}/{id}", user(s.handleCover))
+	mux.HandleFunc("GET /api/books", user(s.handleList))
+	mux.HandleFunc("POST /api/books", write(s.handleAdd))
+	mux.HandleFunc("GET /api/books/{id}", user(s.handleGet))
+	mux.HandleFunc("POST /api/books/{id}/refresh", write(s.handleRefresh))
+	mux.HandleFunc("DELETE /api/books/{id}", write(s.handleDelete))
+}
+
+// RunCleanup forgets idle rate-limit buckets until ctx ends.
+func (s *Service) RunCleanup(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.limits.Prune(s.now().Add(-time.Hour))
+		}
+	}
+}
+
+// limit is a per-user rate limit (catalog calls cost the shared API quotas).
+func (s *Service) limit(w http.ResponseWriter, r *http.Request, name string, every time.Duration, burst int) bool {
+	key := name + "|" + strconv.FormatInt(auth.UserFrom(r.Context()).ID, 10)
+	if s.limits.Allow(key, every, burst, s.now()) {
+		return true
+	}
+	httpx.TooMany(w)
+	return false
+}
+
+func catalogError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, catalog.ErrNotFound):
+		httpx.Error(w, http.StatusNotFound, "not_found", "We couldn't find this book in the book catalogs.")
+	case errors.Is(err, catalog.ErrUnavailable):
+		httpx.Error(w, http.StatusServiceUnavailable, "catalog_unavailable", "Book search isn't working right now.")
+	default:
+		httpx.Internal(w, "books: catalog", err)
+	}
+}
+
+// --- catalog ---
+
+func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(q) < 2 {
+		httpx.Error(w, http.StatusBadRequest, "query_too_short", "Type at least two letters.")
+		return
+	}
+	if !s.limit(w, r, "search", 2*time.Second, 30) {
+		return
+	}
+	res, err := s.cat.Search(r.Context(), q)
+	if err != nil {
+		catalogError(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"results": res})
+}
+
+func (s *Service) handleISBN(w http.ResponseWriter, r *http.Request) {
+	isbn, ok := catalog.NormalizeISBN(r.PathValue("isbn"))
+	if !ok {
+		httpx.Error(w, http.StatusBadRequest, "invalid_isbn", "That isn't a valid ISBN.")
+		return
+	}
+	if !s.limit(w, r, "isbn", 3*time.Second, 20) {
+		return
+	}
+	info, err := s.cat.ByISBN(r.Context(), isbn)
+	if err != nil {
+		catalogError(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"info": info})
+}
+
+func (s *Service) handleCover(w http.ResponseWriter, r *http.Request) {
+	if !s.limit(w, r, "cover", 200*time.Millisecond, 120) {
+		return
+	}
+	size := r.URL.Query().Get("size")
+	if size == "" {
+		size = "M"
+	}
+	data, ct, err := s.cat.Cover(r.Context(), r.PathValue("src"), r.PathValue("id"), size)
+	switch {
+	case errors.Is(err, catalog.ErrBadCover):
+		httpx.Error(w, http.StatusBadRequest, "bad_cover", "Unknown cover.")
+		return
+	case errors.Is(err, catalog.ErrNotFound):
+		httpx.Error(w, http.StatusNotFound, "not_found", "No cover.")
+		return
+	case err != nil:
+		httpx.Error(w, http.StatusBadGateway, "catalog_unavailable", "The cover couldn't be loaded.")
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	// Covers for a given id never change; private because the endpoint needs a session.
+	w.Header().Set("Cache-Control", "private, max-age=2592000, immutable")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+}
+
+// --- library ---
+
+func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
+	books, err := s.store.list(r.Context(), auth.UserFrom(r.Context()).ID)
+	if err != nil {
+		httpx.Internal(w, "books: list", err)
+		return
+	}
+	var cont *Book
+	if len(books) > 0 && books[0].LastOpenedAt > 0 {
+		cont = &books[0]
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"books": books, "continue": cont})
+}
+
+type addRequest struct {
+	Info   *catalog.Info `json:"info"`
+	Manual *struct {
+		Title  string `json:"title"`
+		Author string `json:"author"`
+		ISBN   string `json:"isbn"`
+	} `json:"manual"`
+}
+
+func (s *Service) handleAdd(w http.ResponseWriter, r *http.Request) {
+	var in addRequest
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	var nb newBook
+	switch {
+	case in.Info != nil:
+		info, msg := cleanInfo(*in.Info)
+		if msg != "" {
+			httpx.Error(w, http.StatusBadRequest, "invalid_book", msg)
+			return
+		}
+		nb.info = info
+	case in.Manual != nil:
+		title := clean(in.Manual.Title, 300)
+		if title == "" {
+			httpx.Error(w, http.StatusBadRequest, "invalid_book", "Enter the book's title.")
+			return
+		}
+		nb.info = catalog.Info{Title: title, Source: "manual", Authors: []string{}}
+		if a := clean(in.Manual.Author, 200); a != "" {
+			nb.info.Authors = []string{a}
+		}
+		if strings.TrimSpace(in.Manual.ISBN) != "" {
+			isbn, ok := catalog.NormalizeISBN(in.Manual.ISBN)
+			if !ok {
+				httpx.Error(w, http.StatusBadRequest, "invalid_isbn", "That isn't a valid ISBN.")
+				return
+			}
+			nb.info.ISBN = isbn
+		}
+		nb.infoMissing = true
+	default:
+		httpx.Error(w, http.StatusBadRequest, "invalid_book", "Choose a book to add.")
+		return
+	}
+	nb.color = CoverColors[rand.IntN(len(CoverColors))]
+
+	ctx := r.Context()
+	u := auth.UserFrom(ctx)
+	if b, err := s.store.existing(ctx, u.ID, nb.info.ISBN, nb.info.Source, nb.info.SourceID); err == nil {
+		alreadyAdded(w, b)
+		return
+	} else if !errors.Is(err, errNotFound) {
+		httpx.Internal(w, "books: find existing", err)
+		return
+	}
+	id, err := s.store.insert(ctx, u.ID, nb, s.now())
+	if isUniqueViolation(err) { // added a moment ago by another request
+		if b, err := s.store.existing(ctx, u.ID, nb.info.ISBN, nb.info.Source, nb.info.SourceID); err == nil {
+			alreadyAdded(w, b)
+			return
+		}
+	}
+	if err != nil {
+		httpx.Internal(w, "books: add", err)
+		return
+	}
+	b, err := s.store.get(ctx, u.ID, id)
+	if err != nil {
+		httpx.Internal(w, "books: get new", err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"book": b})
+}
+
+func alreadyAdded(w http.ResponseWriter, b *Book) {
+	httpx.JSON(w, http.StatusConflict, map[string]any{
+		"error": "already_added", "message": "This book is already in your library.", "book": b,
+	})
+}
+
+func (s *Service) bookFromPath(w http.ResponseWriter, r *http.Request) (*Book, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httpx.Error(w, http.StatusNotFound, "not_found", "This book isn't in your library.")
+		return nil, false
+	}
+	b, err := s.store.get(r.Context(), auth.UserFrom(r.Context()).ID, id)
+	if errors.Is(err, errNotFound) {
+		httpx.Error(w, http.StatusNotFound, "not_found", "This book isn't in your library.")
+		return nil, false
+	}
+	if err != nil {
+		httpx.Internal(w, "books: get", err)
+		return nil, false
+	}
+	return b, true
+}
+
+// handleGet returns a book and records that it was opened (for the Library's Continue card).
+func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
+	b, ok := s.bookFromPath(w, r)
+	if !ok {
+		return
+	}
+	now := s.now()
+	if err := s.store.markOpened(r.Context(), auth.UserFrom(r.Context()).ID, b.ID, now); err != nil {
+		httpx.Internal(w, "books: mark opened", err)
+		return
+	}
+	b.LastOpenedAt = now.Unix()
+	httpx.JSON(w, http.StatusOK, map[string]any{"book": b})
+}
+
+// handleRefresh looks the book up again: by ISBN when known, otherwise by title (and author),
+// accepting only a result with the same title so a near miss doesn't replace the book.
+func (s *Service) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	b, ok := s.bookFromPath(w, r)
+	if !ok {
+		return
+	}
+	if !s.limit(w, r, "refresh", 6*time.Second, 10) {
+		return
+	}
+	ctx := r.Context()
+	var info *catalog.Info
+	var err error
+	if b.ISBN != "" {
+		info, err = s.cat.ByISBN(ctx, b.ISBN)
+	} else {
+		q := b.Title
+		if len(b.Authors) > 0 {
+			q += " " + b.Authors[0]
+		}
+		var res []catalog.Info
+		res, err = s.cat.Search(ctx, q)
+		if err == nil {
+			err = catalog.ErrNotFound
+			for i := range res {
+				if sameTitle(res[i].Title, b.Title) {
+					info, err = &res[i], nil
+					break
+				}
+			}
+		}
+	}
+	if err != nil {
+		if errors.Is(err, catalog.ErrNotFound) {
+			httpx.Error(w, http.StatusNotFound, "not_found", "We still couldn't find this book in the book catalogs.")
+			return
+		}
+		catalogError(w, err)
+		return
+	}
+	fresh, msg := cleanInfo(*info)
+	if msg != "" {
+		httpx.Error(w, http.StatusBadGateway, "catalog_unavailable", "The book catalog sent something we couldn't use.")
+		return
+	}
+	u := auth.UserFrom(ctx)
+	if err := s.store.fillInfo(ctx, u.ID, b.ID, fresh, s.now()); err != nil {
+		httpx.Internal(w, "books: refresh", err)
+		return
+	}
+	nb, err := s.store.get(ctx, u.ID, b.ID)
+	if err != nil {
+		httpx.Internal(w, "books: get refreshed", err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"book": nb})
+}
+
+func (s *Service) handleDelete(w http.ResponseWriter, r *http.Request) {
+	b, ok := s.bookFromPath(w, r)
+	if !ok {
+		return
+	}
+	if err := s.store.delete(r.Context(), auth.UserFrom(r.Context()).ID, b.ID); err != nil && !errors.Is(err, errNotFound) {
+		httpx.Internal(w, "books: delete", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- validation ---
+
+var sourceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{0,64}$`)
+
+// cleanInfo checks a catalog result sent back by the browser (it is the user's own library, but
+// the values still have to be sane) and trims it.
+func cleanInfo(in catalog.Info) (catalog.Info, string) {
+	out := catalog.Info{
+		Title:     clean(in.Title, 300),
+		Subtitle:  clean(in.Subtitle, 300),
+		Publisher: clean(in.Publisher, 200),
+		Published: clean(in.Published, 50),
+		Source:    in.Source,
+		SourceID:  in.SourceID,
+		CoverKey:  in.CoverKey,
+		Authors:   []string{},
+	}
+	if out.Title == "" {
+		return out, "The book has no title."
+	}
+	for _, a := range in.Authors {
+		if a = clean(a, 200); a != "" && len(out.Authors) < 10 {
+			out.Authors = append(out.Authors, a)
+		}
+	}
+	if in.ISBN != "" {
+		isbn, ok := catalog.NormalizeISBN(in.ISBN)
+		if !ok {
+			return out, "The book's ISBN isn't valid."
+		}
+		out.ISBN = isbn
+	}
+	if in.PageCount > 0 && in.PageCount < 100000 {
+		out.PageCount = in.PageCount
+	}
+	prefix := map[string]string{"openlibrary": "ol:", "googlebooks": "gb:"}[in.Source]
+	if prefix == "" {
+		return out, "Unknown book catalog."
+	}
+	if !sourceIDPattern.MatchString(in.SourceID) {
+		return out, "Unknown book record."
+	}
+	if in.CoverKey != "" && (!strings.HasPrefix(in.CoverKey, prefix) || !catalog.ValidCoverKey(in.CoverKey)) {
+		return out, "Unknown cover."
+	}
+	return out, ""
+}
+
+// clean trims, collapses whitespace, drops control characters and caps the length in runes.
+func clean(s string, max int) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	if utf8.RuneCountInString(s) > max {
+		s = string([]rune(s)[:max])
+	}
+	return s
+}
+
+var nonWord = regexp.MustCompile(`[^\p{L}\p{N}]+`)
+
+// sameTitle compares titles loosely: case, punctuation and a leading article don't matter.
+func sameTitle(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.TrimSpace(nonWord.ReplaceAllString(strings.ToLower(s), " "))
+		for _, art := range []string{"the ", "a ", "an "} {
+			s = strings.TrimPrefix(s, art)
+		}
+		return s
+	}
+	return norm(a) != "" && norm(a) == norm(b)
+}

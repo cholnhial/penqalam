@@ -58,7 +58,11 @@ jobs:
           LOG=/tmp/$APP_NAME.log
           trap 'echo "--- server log ---"; cat $LOG' EXIT
           B=http://127.0.0.1:8099
-          PORT=8099 DATA_DIR=$(mktemp -d) APP_BASE_URL=$B ./$APP_NAME > $LOG 2>&1 &
+          DATA=$(mktemp -d)
+          # The book catalogs point at a closed port: CI never calls Open Library or Google,
+          # and every lookup takes the "catalogs are down" path.
+          PORT=8099 DATA_DIR=$DATA APP_BASE_URL=$B OPENLIBRARY_BASE_URL=http://127.0.0.1:9 \
+            ./$APP_NAME > $LOG 2>&1 &
           for i in $(seq 1 30); do curl -fsS -o /dev/null $B/api/health && break; sleep 1; done
           curl -fsS $B/api/health | grep -q "\"version\":\"${GITHUB_SHA::7}\""
           for path in / /favicon.svg /favicon.ico /apple-touch-icon.png /icon-512.png /site.webmanifest \
@@ -87,12 +91,30 @@ jobs:
           test "$(code -H "$J" -d "{\"token\":\"$TOKEN\"}" $B/api/auth/verify)" = 200
           test "$(code -c /tmp/jar -H "$J" -d "$CREDS" $B/api/auth/login)" = 200
           test "$(code -b /tmp/jar $B/api/auth/me)" = 200 && grep -q '"emailVerified":true' /tmp/body
+
+          # Books, with the catalogs down: empty library → search says unavailable → add by
+          # hand → open → refresh still unavailable (book keeps its missing info) → delete.
+          test "$(code -b /tmp/jar $B/api/books)" = 200 && grep -q '"books":\[\]' /tmp/body
+          test "$(code -b /tmp/jar "$B/api/catalog/search?q=remains")" = 503 && grep -q catalog_unavailable /tmp/body
+          test "$(code -b /tmp/jar -H "$J" -d '{"manual":{"title":"CI Book","author":"A. Writer"}}' $B/api/books)" = 201
+          BOOK=$(grep -oE '"id":[0-9]+' /tmp/body | head -1 | cut -d: -f2)
+          grep -q '"infoMissing":true' /tmp/body
+          test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"title":"CI Book"' /tmp/body
+          test "$(code -b /tmp/jar -H "$J" -X POST $B/api/books/$BOOK/refresh)" = 503
+          test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"infoMissing":true' /tmp/body
+          test "$(code -b /tmp/jar -H "$J" -X DELETE $B/api/books/$BOOK)" = 204
+          test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 404
+          test "$(code $B/api/books)" = 401
+
           test "$(code -b /tmp/jar -c /tmp/jar -X POST $B/api/auth/logout)" = 204
           test "$(code -b /tmp/jar $B/api/auth/me)" = 401
           test "$(code -H "$J" -H 'Origin: https://evil.example' -d "$CREDS" $B/api/auth/login)" = 403
 
           # Every email template renders inside the binary (no MAIL_HOST here, so it is only logged).
           ./$APP_NAME mail-test ci@example.com 2>&1 | grep -q 'Subject: Penqalam mail test'
+          # A backup snapshot is taken while the server is running.
+          DATA_DIR=$DATA ./$APP_NAME backup
+          ls $DATA/backups/penqalam-*.db
           echo "Binary OK"
 
       - name: Upload artifact
@@ -137,11 +159,13 @@ jobs:
           MAIL_HOST: ${{ secrets.MAIL_HOST }}
           MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
           MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          # Second book catalog (Open Library is first and needs no key).
+          GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD
+          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD,GOOGLE_BOOKS_API_KEY
           script: |
             set -euo pipefail
             RELEASE="$DEPLOY_PATH/release"
@@ -158,9 +182,9 @@ jobs:
             # --- Runtime config: localhost only, nginx is the public face ---
             # Secrets go into a root-only file that systemd reads (EnvironmentFile). systemd
             # would reinterpret quotes, backslashes and spaces, so refuse values containing them.
-            for var in MAIL_HOST MAIL_USERNAME MAIL_PASSWORD; do
+            for var in MAIL_HOST MAIL_USERNAME MAIL_PASSWORD GOOGLE_BOOKS_API_KEY; do
               case "${!var}" in
-                '') echo "::warning::$var is empty; the app will log emails instead of sending them" ;;
+                '') echo "::warning::$var is empty" ;;
                 *[[:space:]\'\"\\]*) echo "$var contains a space, quote or backslash; systemd can't read it unquoted"; exit 1 ;;
               esac
             done
@@ -173,15 +197,20 @@ jobs:
               echo "MAIL_HOST=$MAIL_HOST"
               echo "MAIL_USERNAME=$MAIL_USERNAME"
               echo "MAIL_PASSWORD=$MAIL_PASSWORD"
+              echo "GOOGLE_BOOKS_API_KEY=$GOOGLE_BOOKS_API_KEY"
             } > "$DEPLOY_PATH/.env.new"
             mv -f "$DEPLOY_PATH/.env.new" "$DEPLOY_PATH/.env"
             umask 022
 
             # --- systemd ---
             install -m 644 "$RELEASE/deploy/$APP_NAME.service" "/etc/systemd/system/$APP_NAME.service"
+            # Nightly database backup: a oneshot service run by a timer (03:30 server time).
+            install -m 644 "$RELEASE/deploy/$APP_NAME-backup.service" "/etc/systemd/system/$APP_NAME-backup.service"
+            install -m 644 "$RELEASE/deploy/$APP_NAME-backup.timer" "/etc/systemd/system/$APP_NAME-backup.timer"
             systemctl daemon-reload
             systemctl enable "$APP_NAME"
             systemctl restart "$APP_NAME"
+            systemctl enable --now "$APP_NAME-backup.timer"
 
             for i in $(seq 1 30); do
               if curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/api/health"; then echo "App is up"; break; fi
