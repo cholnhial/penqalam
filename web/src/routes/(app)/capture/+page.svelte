@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Capture (preview): photograph a page; it's cleaned up and read (by OpenAI with the reader's
-  // own key, or on the phone), then shown as text to highlight like an e-reader. Nothing is
+  // Capture (preview): photograph a page; it's read as taken (by OpenAI with the reader's own
+  // key, or on the phone), then shown as text to highlight like an e-reader. Nothing is
   // saved yet; this stage is for judging the reading and the highlighting on real books.
   import { onDestroy, onMount } from 'svelte'
   import { page as route } from '$app/state'
@@ -19,7 +19,7 @@
   import PageText from '$lib/components/PageText.svelte'
   import { byline, getBook, type Book } from '$lib/books'
   import { getDecoding, type Decoding } from '$lib/decoding'
-  import { cleanPage, decode, rotate, toPhoto, type Photo } from '$lib/capture/image'
+  import { decode, rotate, toPhoto, type Photo } from '$lib/capture/image'
   import { docTokens, rangeText, type PageDoc, type Turn } from '$lib/capture/doc'
   import { decodePage, type DecodeInput } from '$lib/capture/decoders'
   import { makePassage } from '$lib/capture/text'
@@ -33,7 +33,7 @@
   let errorMessage = $state('')
 
   let photo = $state<Photo | null>(null)
-  /** The upright, cleaned page before trimming to the text: where Rotate starts from. */
+  /** The photo turned upright: where Rotate starts from. */
   let base: HTMLCanvasElement | null = null
   let doc = $state<PageDoc | null>(null)
   const flat = $derived(doc ? docTokens(doc).flat() : [])
@@ -43,14 +43,7 @@
   let copiedId = $state<string | null>(null)
   /** Why OpenAI didn't read this page, when the phone did instead. */
   let notice = $state('')
-  let stats = $state<{
-    ms: number
-    clean: number
-    firstRun: boolean
-    cropped: boolean
-    trimmed: boolean
-    turned: Turn
-  } | null>(null)
+  let stats = $state<{ ms: number; firstRun: boolean; turned: Turn } | null>(null)
 
   // The book the page is from (Capture a page, on a book's screen).
   let book = $state<Book | null>(null)
@@ -87,12 +80,8 @@
     if (!file) return
     const mine = begin()
     try {
-      status = 'Cleaning up the photo…'
       await tickFrame()
-      const t0 = performance.now()
-      const cleaned = cleanPage(await decode(file))
-      const clean = performance.now() - t0
-      await read(mine, { page: cleaned.canvas, turned: 0, findUpright: true }, { cropped: cleaned.cropped, clean })
+      await read(mine, { photo: await decode(file), turned: 0, findUpright: true })
     } catch (e) {
       failed(mine, e)
     }
@@ -105,17 +94,16 @@
     const turned = ((stats.turned + 90) % 360) as Turn
     if (doc.engine === 'openai') {
       base = rotate(base, 90)
-      const p = await toPhoto(rotate(photo!.canvas, 90))
+      const p = await toPhoto(base)
       if (photo) URL.revokeObjectURL(photo.url)
       photo = p
       stats = { ...stats, turned }
       return
     }
     const before = base
-    const prev = stats
     const mine = begin()
     try {
-      await read(mine, { page: rotate(before, 90), turned, findUpright: false }, { cropped: prev.cropped, clean: 0 })
+      await read(mine, { photo: rotate(before, 90), turned, findUpright: false })
     } catch (e) {
       failed(mine, e)
     }
@@ -143,21 +131,21 @@
     phase = 'error'
   }
 
-  async function read(mine: number, input: DecodeInput, info: { cropped: boolean; clean: number }) {
+  async function read(mine: number, input: DecodeInput) {
     const out = await decodePage(input, decoding, (s, p) => {
       if (mine !== run) return
       status = s
       progress = p
     })
     if (mine !== run) return
-    const p = await toPhoto(out.shown)
+    const p = await toPhoto(out.upright)
     if (mine !== run) return URL.revokeObjectURL(p.url)
     base = out.upright
     photo = p
     doc = out.doc
     notice = out.notice ?? ''
     passages = []
-    stats = { ms: out.ms, clean: info.clean, firstRun: !!out.firstRun, cropped: info.cropped, trimmed: out.trimmed, turned: out.turned }
+    stats = { ms: out.ms, firstRun: !!out.firstRun, turned: out.turned }
     phase = 'done'
   }
 
@@ -215,10 +203,7 @@
           `${reader} in ${secs(stats.ms)}${stats.firstRun ? ', first run' : ''}`,
           `${flat.length} words`,
           doc.confidence !== undefined ? `${Math.round(doc.confidence)}% sure` : '',
-          stats.cropped ? 'cropped to the page' : '',
-          stats.trimmed ? 'text beside the page removed' : '',
           stats.turned ? `turned ${stats.turned}°` : '',
-          stats.clean ? `cleaned up in ${secs(stats.clean)}` : '',
         ]
           .filter(Boolean)
           .join(' · ')

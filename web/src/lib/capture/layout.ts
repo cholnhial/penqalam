@@ -84,7 +84,76 @@ export function paragraphs(page: Page): Page {
   return { lines, words: page.words.map((w) => ({ ...w, para: para[w.line] })) }
 }
 
-export const tidy = (page: Page): Page => paragraphs(dropJunk(page))
+/** A straight edge x = a + b·y (the page may be photographed slanted). */
+type Edge = { a: number; b: number }
+
+/** A line fitted through points, ignoring the ones that stray (repeated least squares). */
+function robustFit(pts: [number, number][]): Edge | null {
+  let use = pts
+  let fit: Edge | null = null
+  for (let round = 0; round < 4 && use.length >= 3; round++) {
+    const n = use.length
+    const my = use.reduce((s, p) => s + p[0], 0) / n
+    const mx = use.reduce((s, p) => s + p[1], 0) / n
+    let num = 0
+    let den = 0
+    for (const [y, x] of use) {
+      num += (y - my) * (x - mx)
+      den += (y - my) ** 2
+    }
+    const b = den ? num / den : 0
+    fit = { a: mx - b * my, b }
+    const res = use.map(([y, x]) => Math.abs(x - (fit!.a + fit!.b * y)))
+    const cut = Math.max(2 * median(res), 1)
+    const next = use.filter((_, i) => res[i] <= cut)
+    if (next.length === use.length) break
+    use = next
+  }
+  return fit
+}
+
+/**
+ * Drops words outside the page's main column: the facing page's line ends and specks along the
+ * edges, which Tesseract reads into the page's lines ("Wid j by some of his…"). The column's
+ * edges are fitted through where the confident words of each line start and end. Only words are
+ * dropped, never pixels, and nothing inside the column. Leaves the page alone when there are too
+ * few confident lines to tell.
+ */
+export function mainColumn(page: Page): Page {
+  const byLine = new Map<number, Word[]>()
+  for (const w of page.words) {
+    if (w.conf < 75 || letters(w.text) < 3) continue
+    const l = byLine.get(w.line)
+    if (l) l.push(w)
+    else byLine.set(w.line, [w])
+  }
+  const lefts: [number, number][] = []
+  const rights: [number, number][] = []
+  const heights: number[] = []
+  for (const ws of byLine.values()) {
+    if (ws.length < 4) continue
+    const first = ws[0].box
+    const last = ws[ws.length - 1].box
+    const y = (first.y0 + first.y1 + last.y0 + last.y1) / 4
+    lefts.push([y, first.x0])
+    rights.push([y, last.x1])
+    for (const w of ws) heights.push(w.box.y1 - w.box.y0)
+  }
+  if (lefts.length < 5) return page
+  const left = robustFit(lefts)
+  const right = robustFit(rights)
+  if (!left || !right) return page
+  const margin = median(heights) * 1.5
+  const words = page.words.filter((w) => {
+    const y = (w.box.y0 + w.box.y1) / 2
+    const x = (w.box.x0 + w.box.x1) / 2
+    return x >= left.a + left.b * y - margin && x <= right.a + right.b * y + margin
+  })
+  if (words.length === page.words.length) return page
+  return { lines: page.lines, words: words.map((w, i) => ({ ...w, i })) }
+}
+
+export const tidy = (page: Page): Page => paragraphs(dropJunk(mainColumn(page)))
 
 /** A word as shown: usually one OCR word, or two when a hyphenated line end is rejoined. */
 export type Token = { start: number; end: number; text: string }

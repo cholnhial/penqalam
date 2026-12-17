@@ -75,10 +75,10 @@ API (`/api/…`, signed in): `GET catalog/search?q=`, `GET catalog/isbn/{isbn}`,
 `POST books/{id}/refresh`, `DELETE books/{id}`. `503 catalog_unavailable` means every catalog failed.
 
 ## Capture (preview)
-`/capture` photographs a page, cleans it up (crops to the page and its text column, evens out the light, turns it upright) and reads it into a digital page (`PageDoc`: blocks of styled text, like an ebook).
+`/capture` photographs a page and reads it, as taken (nothing cropped or painted out), into a digital page (`PageDoc`: blocks of styled text, like an ebook).
 Decoders are pluggable (`web/src/lib/capture/decoders/`, and `internal/decode` on the server):
 - **OpenAI**, with the reader's own key from Settings: the server sends the page to the Responses API with a prompt that transcribes it in the book's own format and style (`internal/decode/openai.go`). Keys are sealed with AES-256-GCM under `DATA_DIR/secret.key` (`internal/secret`) and only the last 4 characters are shown. `OPENAI_BASE_URL` points the server at a fake for tests.
-- **Tesseract.js on the device**: used when there's no key, and as the fallback when OpenAI fails.
+- **Tesseract.js on the device**: used when there's no key, and as the fallback when OpenAI fails. It reads a grey copy with the light evened out (`light.ts`), turned upright if the photo is sideways (`orient.ts`), and drops words outside the page's main column (`layout.ts`).
 
 The page is shown as text and highlighted like an e-reader: long-press a word, drag the two marks, **Highlight**. The image, layout and page code is in `web/src/lib/capture/` (unit-tested with Vitest, `npm test`) and the reading view in `web/src/lib/components/PageText.svelte`.
 An opt-in live test reads real photos with OpenAI: `OPENAI_API_KEY=… PENQALAM_LIVE_IMAGES=page.jpg go test ./internal/decode -run Live -v`.

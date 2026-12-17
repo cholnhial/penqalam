@@ -2,12 +2,14 @@
 // penqalam.com, which asks OpenAI to transcribe it as rich text in the book's own style. Best
 // results: italics, quotations, footnote markers, and the facing page left out.
 import { api } from '../../api'
-import { direction, keepColumn, rotate, toJpeg } from '../image'
+import { rotate, toJpeg } from '../image'
 import type { PageDoc, Turn } from '../doc'
 import type { Decoder } from './types'
 
 /** The server takes up to 1.4 MB (internal/settings.MaxPhoto). */
 const MAX_BYTES = 1_350_000
+/** OpenAI's high detail fits images within 2048 px, so more is wasted upload. */
+const MAX_EDGE = 2048
 
 const base64 = (blob: Blob) =>
   new Promise<string>((ok, fail) => {
@@ -20,14 +22,11 @@ const base64 = (blob: Blob) =>
 export const openai: Decoder = {
   id: 'openai',
   label: 'OpenAI',
-  async decode({ page, turned, findUpright }, onProgress) {
+  async decode({ photo, turned, findUpright }, onProgress) {
     const t0 = performance.now()
-    // An upright page is trimmed to its text column first (less to send, no facing page). A
-    // sideways one is sent as it is: the model reads it anyway and says how to turn it.
-    const sideways = findUpright && direction(page) === 'down'
-    const send = sideways ? page : keepColumn(page).canvas
+    // The photo as taken, whatever way up: the model reads it anyway and says how to turn it.
     onProgress('Sending the page to OpenAI…', 0.1)
-    const image = await base64(await toJpeg(send, MAX_BYTES))
+    const image = await base64(await toJpeg(photo, MAX_BYTES, MAX_EDGE))
 
     // No progress comes back while the model reads; creep along so the bar shows life.
     let p = 0.2
@@ -43,17 +42,11 @@ export const openai: Decoder = {
       clearInterval(timer)
     }
     const ms = performance.now() - t0
-
-    let upright = page
     const turn = (findUpright ? (doc.rotation ?? 0) : 0) as Turn
-    if (turn) upright = rotate(page, turn as 90 | 180 | 270)
-    const col = keepColumn(upright)
     return {
       doc,
-      upright,
-      shown: col.canvas,
+      upright: turn ? rotate(photo, turn as 90 | 180 | 270) : photo,
       turned: ((turned + turn) % 360) as Turn,
-      trimmed: col.trimmed,
       ms,
     }
   },

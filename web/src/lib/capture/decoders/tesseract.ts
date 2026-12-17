@@ -1,6 +1,6 @@
 // On the phone, with Tesseract: free and private, but plain text. Also the fallback when the
 // reader has no OpenAI key or OpenAI fails.
-import { centre, direction, keepColumn, ocrImage, rotate } from '../image'
+import { centre, direction, ocrImage, rotate } from '../image'
 import { confidence, ocrReady, readPage, type Progress } from '../ocr'
 import { tidy } from '../layout'
 import { ocrDoc, type Turn } from '../doc'
@@ -19,7 +19,7 @@ function progress(onProgress: OnProgress) {
 export const tesseract: Decoder = {
   id: 'tesseract',
   label: 'On your phone',
-  async decode({ page, turned, findUpright }, onProgress) {
+  async decode({ photo: page, turned, findUpright }, onProgress) {
     const report = progress(onProgress)
     const firstRun = !ocrReady()
     const t0 = performance.now()
@@ -32,24 +32,21 @@ export const tesseract: Decoder = {
       const b = await confidence(centre(ccw), report)
       ;[page, turned] = a >= b ? [cw, ((turned + 90) % 360) as Turn] : [ccw, ((turned + 270) % 360) as Turn]
     }
-    let text = keepColumn(page)
     onProgress(firstRun ? 'Starting the text reader…' : 'Reading the page…', 0.3)
     await tickFrame()
-    let read = await readPage(ocrImage(text.canvas), report)
+    let read = await readPage(ocrImage(page), report)
     if (findUpright && read.conf < 50) {
       // Very little made sense: perhaps the photo is upside down.
       onProgress('Trying the page the other way up…', 0.5)
       const flipped = rotate(page, 180)
-      const flippedText = keepColumn(flipped)
-      const again = await readPage(ocrImage(flippedText.canvas), report)
+      const again = await readPage(ocrImage(flipped), report)
       if (again.conf > read.conf + 10) {
         page = flipped
-        text = flippedText
         read = again
         turned = ((turned + 180) % 360) as Turn
       }
     }
     const doc = ocrDoc(tidy(read).words, read.conf)
-    return { doc, upright: page, shown: text.canvas, turned, trimmed: text.trimmed, ms: performance.now() - t0, firstRun }
+    return { doc, upright: page, turned, ms: performance.now() - t0, firstRun }
   },
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dropJunk, paragraphs, tidy, tokens, type Page } from './layout'
+import { dropJunk, mainColumn, paragraphs, tidy, tokens, type Page } from './layout'
 import type { Line, Word } from './types'
 
 /** A page from lines of text: [x0, x1, words] per line, 40 px apart, with optional extra gaps. */
@@ -89,5 +89,43 @@ describe('tokens', () => {
     const sci = t.find((x) => x.text === 'science')!
     expect([sci.start, sci.end]).toEqual([3, 4])
     expect(t.map((x) => x.text)).toContain('two-hundred-year')
+  })
+})
+
+describe('mainColumn', () => {
+  /** A slanted column (x0 100→130 down the page) with stray words beside it on some lines. */
+  function photo(): Page {
+    const words: Word[] = []
+    const lines: Line[] = []
+    const rows = ['one two three four five six', 'seven eight nine ten eleven twelve', 'a quoted line goes here too', 'thirteen fourteen fifteen sixteen seventeen eighteen', 'nineteen twenty twenty-one twenty-two twenty-three end.', 'short last line.', 'more words on the next line here', 'and the final full line of text']
+    rows.forEach((row, li) => {
+      const y = li * 40
+      const shift = li * 4
+      const x0 = (row.startsWith('a quoted') ? 180 : 100) + shift
+      const x1 = (row.startsWith('short') ? 450 : 900) + shift
+      lines.push({ i: li, box: { x0, y0: y, x1, y1: y + 30 }, baseline: { x0, y0: y + 24, x1, y1: y + 24 } })
+      const add = (text: string, a: number, b: number, conf = 92) =>
+        words.push({ i: words.length, text, conf, box: { x0: a, y0: y, x1: b, y1: y + 30 }, line: li, para: 0 })
+      if (li % 2 === 0) add('Wid', 0, 40, 70) // the facing page's line end, in the gutter
+      const ts = row.split(' ')
+      const step = (x1 - x0) / ts.length
+      ts.forEach((t, k) => add(t, x0 + k * step, x0 + (k + 1) * step - 8))
+      if (li % 3 === 0) add('Ea', 990, 1030, 88) // a speck past the right edge
+    })
+    return { words, lines }
+  }
+
+  it('drops words beside the column and keeps every word in it', () => {
+    const p = photo()
+    const kept = mainColumn(p).words.map((w) => w.text)
+    expect(kept).not.toContain('Wid')
+    expect(kept).not.toContain('Ea')
+    const inColumn = p.words.filter((w) => w.text !== 'Wid' && w.text !== 'Ea').map((w) => w.text)
+    expect(kept).toEqual(inColumn)
+  })
+
+  it('leaves a page with too few lines to tell alone', () => {
+    const p = page([[100, 900, 'just one line of words here']])
+    expect(mainColumn(p)).toBe(p)
   })
 })

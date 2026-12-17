@@ -16,12 +16,14 @@ import (
 )
 
 // PromptVersion changes whenever Prompt does, so results can be compared across versions.
-const PromptVersion = 1
+const PromptVersion = 2
 
 // Prompt asks for the page as rich text in the book's own format and style.
 const Prompt = `You transcribe a photographed page of a printed book into digital text, as it would appear in an ebook of the same book.
 
-Transcribe the printed text of the main page in the photo exactly as printed: the same words, spelling and punctuation, in reading order. Do not correct, modernise, summarise, translate or add anything.
+The photo is as taken: it may show the table, fingers, shadows, a curved page, and part or all of the facing page. Read only the page most in view (the one the photo is centred on), all of it, top to bottom, including text in shadow or near the edges.
+
+Transcribe the printed text of that page exactly as printed: the same words, spelling and punctuation, in reading order. Do not correct, modernise, summarise, translate or add anything.
 
 Keep the book's format and style:
 - One block per paragraph, heading, block quotation, verse stanza, list item or footnote. A paragraph that starts with a first-line indent has indent true. A paragraph continuing from the previous page (no indent, at the top) has indent false.
@@ -106,13 +108,15 @@ type OpenAI struct {
 	BaseURL string // e.g. https://api.openai.com; tests point it at a fake
 	HTTP    *http.Client
 	Timeout time.Duration
+	// Detail is the image detail sent to OpenAI ("high"; tests may try others).
+	Detail string
 }
 
 func NewOpenAI(baseURL string) *OpenAI {
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"
 	}
-	return &OpenAI{BaseURL: strings.TrimRight(baseURL, "/"), HTTP: &http.Client{}, Timeout: 55 * time.Second}
+	return &OpenAI{BaseURL: strings.TrimRight(baseURL, "/"), HTTP: &http.Client{}, Timeout: 55 * time.Second, Detail: "high"}
 }
 
 func (o *OpenAI) Name() string { return "openai" }
@@ -134,7 +138,7 @@ func (o *OpenAI) Decode(ctx context.Context, jpeg []byte, opts Options) (*Page, 
 			"role": "user",
 			"content": []any{
 				map[string]any{"type": "input_text", "text": "Transcribe this page."},
-				map[string]any{"type": "input_image", "detail": "high", "image_url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)},
+				map[string]any{"type": "input_image", "detail": o.Detail, "image_url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)},
 			},
 		}},
 		"text":              map[string]any{"format": map[string]any{"type": "json_schema", "name": "page", "strict": true, "schema": schema}},

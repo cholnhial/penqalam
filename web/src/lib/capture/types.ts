@@ -29,5 +29,3 @@ export type Passage = {
   /** The user changed the text by hand. */
   edited: boolean
 }
-
-export type RGB = { r: number; g: number; b: number }
