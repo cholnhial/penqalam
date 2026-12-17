@@ -108,6 +108,14 @@ jobs:
           BOOK=$(grep -oE '"id":[0-9]+' /tmp/body | head -1 | cut -d: -f2)
           grep -q '"infoMissing":true' /tmp/body
           test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"title":"CI Book"' /tmp/body
+          # Highlights: add one with its page, list it, change its page, count it on the book, delete it.
+          test "$(code -b /tmp/jar -H "$J" -d '{"text":"A passage worth keeping.","pageNumber":"12","engine":"openai"}' $B/api/books/$BOOK/highlights)" = 201
+          HL=$(grep -oE '"id":[0-9]+' /tmp/body | head -1 | cut -d: -f2)
+          test "$(code -b /tmp/jar $B/api/books/$BOOK/highlights)" = 200 && grep -q '"pageNumber":"12"' /tmp/body
+          test "$(code -b /tmp/jar -H "$J" -X PATCH -d '{"pageNumber":"13"}' $B/api/highlights/$HL)" = 200 && grep -q '"pageNumber":"13"' /tmp/body
+          test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"highlightCount":1' /tmp/body
+          test "$(code -b /tmp/jar -H "$J" -X DELETE $B/api/highlights/$HL)" = 204
+          test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"highlightCount":0' /tmp/body
           test "$(code -b /tmp/jar -H "$J" -X POST $B/api/books/$BOOK/refresh)" = 503
           test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"infoMissing":true' /tmp/body
           test "$(code -b /tmp/jar -H "$J" -X DELETE $B/api/books/$BOOK)" = 204

@@ -8,6 +8,8 @@
   import Trash2 from '@lucide/svelte/icons/trash-2'
   import Camera from '@lucide/svelte/icons/camera'
   import Highlighter from '@lucide/svelte/icons/highlighter'
+  import Copy from '@lucide/svelte/icons/copy'
+  import Check from '@lucide/svelte/icons/check'
   import BookCover from '$lib/components/BookCover.svelte'
   import EmptyState from '$lib/components/EmptyState.svelte'
   import { Button } from '$lib/components/ui/button'
@@ -17,6 +19,7 @@
   import { ApiError, errorMessage } from '$lib/api'
   import { byline, deleteBook, details, getBook, type Book } from '$lib/books'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
+  import { deleteHighlight, listHighlights, type Highlight } from '$lib/highlights'
 
   let book = $state<Book | null>(null)
   let error = $state<{ notFound: boolean; message: string } | null>(null)
@@ -42,6 +45,60 @@
       },
     )
   })
+
+  // The book's highlights, grouped by page (the server sorts them in book order).
+  let hls = $state<Highlight[] | null>(null)
+  let hlError = $state('')
+  $effect(() => {
+    const want = id
+    hls = null
+    hlError = ''
+    if (!Number.isInteger(want) || want <= 0) return
+    listHighlights(want).then(
+      (list) => want === id && (hls = list),
+      (e) => want === id && (hlError = errorMessage(e)),
+    )
+  })
+  const groups = $derived.by(() => {
+    const out: { page: string; items: Highlight[] }[] = []
+    for (const h of hls ?? []) {
+      const last = out[out.length - 1]
+      if (last && last.page === h.pageNumber) last.items.push(h)
+      else out.push({ page: h.pageNumber, items: [h] })
+    }
+    return out
+  })
+  const count = $derived(hls ? hls.length : (book?.highlightCount ?? 0))
+
+  let copied = $state<number | null>(null)
+  async function copy(h: Highlight) {
+    try {
+      await navigator.clipboard.writeText(h.text)
+      copied = h.id
+      setTimeout(() => copied === h.id && (copied = null), 1500)
+    } catch {
+      // Clipboard blocked.
+    }
+  }
+
+  let confirmHl = $state<Highlight | null>(null)
+  let removingHl = $state(false)
+  let cancelHlButton = $state<HTMLButtonElement | null>(null)
+  async function removeHighlight() {
+    const h = confirmHl
+    if (!h || removingHl) return
+    removingHl = true
+    try {
+      await deleteHighlight(h.id)
+      hls = (hls ?? []).filter((x) => x.id !== h.id)
+      if (book) book.highlightCount = hls.length
+      confirmHl = null
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      removingHl = false
+    }
+  }
 
   async function refresh() {
     if (!book) return
@@ -135,10 +192,19 @@
   </section>
 
   <section class="mt-10 border-t pt-6" aria-labelledby="highlights">
-    <h2 id="highlights" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-      {highlights(book.highlightCount)}
-    </h2>
-    {#if book.highlightCount === 0}
+    <div class="flex items-center justify-between gap-3">
+      <h2 id="highlights" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+        {highlights(count)}
+      </h2>
+      {#if count > 0}
+        <Button href="/capture?book={book.id}" variant="ghost" class="-mr-3 h-10 gap-2 px-3">
+          <Camera class="size-4" /> Capture a page
+        </Button>
+      {/if}
+    </div>
+    {#if hlError}
+      <p class="mt-4 text-destructive" role="alert">{hlError}</p>
+    {:else if count === 0 && hls}
       <EmptyState title="No highlights yet">
         {#snippet icon()}<Highlighter class="size-7" />{/snippet}
         <p>Capture a page from this book to add some.</p>
@@ -146,8 +212,55 @@
           <Camera class="size-4" /> Capture a page
         </Button>
       </EmptyState>
+    {:else if !hls}
+      <div class="mt-4 grid gap-3">
+        {#each [0, 1] as i (i)}<Skeleton class="h-20 w-full rounded-lg" />{/each}
+      </div>
+    {:else}
+      {#each groups as g (g.page)}
+        <h3 class="mt-6 font-serif text-base text-muted-foreground" data-testid="highlight-page">
+          {g.page ? `Page ${g.page}` : 'Page not known'}
+        </h3>
+        <ul class="mt-2 grid gap-3">
+          {#each g.items as h (h.id)}
+            <li class="group rounded-lg border border-l-4 border-l-hl-yellow bg-card py-3 pr-2 pl-4" data-testid="book-highlight">
+              <div class="flex items-start gap-2">
+                <p class="min-w-0 flex-1 font-serif text-lg leading-snug whitespace-pre-line">{h.text}</p>
+                <div class="flex shrink-0 items-center">
+                  <Button variant="ghost" size="icon" class="size-9" aria-label="Copy highlight" onclick={() => copy(h)}>
+                    {#if copied === h.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
+                  </Button>
+                  <Button variant="ghost" size="icon" class="size-9 text-muted-foreground" aria-label="Delete highlight" onclick={() => (confirmHl = h)}>
+                    <Trash2 class="size-4" />
+                  </Button>
+                </div>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/each}
     {/if}
   </section>
+
+  <AlertDialog.Root open={!!confirmHl} onOpenChange={(o) => !o && (confirmHl = null)}>
+    <AlertDialog.Content
+      onOpenAutoFocus={(e) => {
+        e.preventDefault()
+        cancelHlButton?.focus()
+      }}
+    >
+      <AlertDialog.Header>
+        <AlertDialog.Title class="font-serif text-xl">Delete this highlight?</AlertDialog.Title>
+        <AlertDialog.Description class="line-clamp-3 font-serif">“{confirmHl?.text}”</AlertDialog.Description>
+      </AlertDialog.Header>
+      <AlertDialog.Footer>
+        <AlertDialog.Cancel bind:ref={cancelHlButton} class="h-11">Cancel</AlertDialog.Cancel>
+        <Button class="h-11 bg-qalam text-on-accent hover:bg-qalam/90" disabled={removingHl} onclick={removeHighlight}>
+          {removingHl ? 'Deleting…' : 'Delete highlight'}
+        </Button>
+      </AlertDialog.Footer>
+    </AlertDialog.Content>
+  </AlertDialog.Root>
 
   <AlertDialog.Root bind:open={confirmDelete}>
     <AlertDialog.Content

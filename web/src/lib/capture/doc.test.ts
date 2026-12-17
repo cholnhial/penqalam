@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { docText, docTokens, ocrDoc, rangeText, type PageDoc } from './doc'
+import { docText, docTokens, findPhrase, ocrDoc, rangeText, type PageDoc } from './doc'
 import type { Word } from './types'
 
 const page: PageDoc = {
@@ -95,5 +95,35 @@ describe('ocrDoc', () => {
     expect(doc.runningHead).toBeUndefined()
     expect(doc.pageNumber).toBe('12')
     expect(doc.blocks).toEqual([{ kind: 'paragraph', runs: [{ text: 'A long line here.' }] }])
+  })
+})
+
+describe('findPhrase', () => {
+  const flat = docTokens(page).flat()
+  const words = (r: [number, number]) => rangeText(flat, r[0], r[1])
+
+  it('finds a phrase, ignoring case and curly or straight quotes', () => {
+    expect(findPhrase(flat, "there's NOTHING").map(words)).toEqual(['There’s nothing'])
+    expect(findPhrase(flat, 'There’s nothing transcendental about them.').map(words)).toEqual(['There’s nothing transcendental about them.'])
+  })
+
+  it('takes whole words when the match starts or ends inside one', () => {
+    expect(findPhrase(flat, 'ere’s nothing transc').map(words)).toEqual(['There’s nothing transcendental'])
+  })
+
+  it('matches across blocks and lines, and skips footnote markers', () => {
+    expect(findPhrase(flat, 'second. there’s').map(words)).toEqual(['second.\n\nThere’s'])
+    expect(findPhrase(flat, 'river that').map(words)).toEqual(['river\nthat'])
+  })
+
+  it('finds every match, and nothing for an absent or empty phrase', () => {
+    expect(findPhrase(flat, 'a').length).toBeGreaterThan(3)
+    expect(findPhrase(flat, 'not on this page')).toEqual([])
+    expect(findPhrase(flat, '   ')).toEqual([])
+  })
+
+  it('treats extra spaces and dash kinds alike', () => {
+    const dashes = docTokens({ engine: 'test', blocks: [{ kind: 'paragraph', runs: [{ text: 'a two‑hundred–year tangent' }] }] }).flat()
+    expect(findPhrase(dashes, 'two-hundred-year   tangent')).toEqual([[1, 2]])
   })
 })

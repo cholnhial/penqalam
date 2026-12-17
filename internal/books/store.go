@@ -36,13 +36,14 @@ var errNotFound = errors.New("books: not found")
 type store struct{ db *sql.DB }
 
 const bookColumns = `id, title, subtitle, authors, COALESCE(isbn, ''), publisher, published, page_count,
-	source, source_id, cover_key, cover_color, info_status = 'missing', created_at, COALESCE(last_opened_at, 0)`
+	source, source_id, cover_key, cover_color, info_status = 'missing', created_at, COALESCE(last_opened_at, 0),
+	(SELECT COUNT(*) FROM highlights h WHERE h.book_id = books.id)`
 
 func scanBook(row interface{ Scan(...any) error }) (*Book, error) {
 	var b Book
 	var authors string
 	if err := row.Scan(&b.ID, &b.Title, &b.Subtitle, &authors, &b.ISBN, &b.Publisher, &b.Published, &b.PageCount,
-		&b.Source, &b.SourceID, &b.CoverKey, &b.CoverColor, &b.InfoMissing, &b.CreatedAt, &b.LastOpenedAt); err != nil {
+		&b.Source, &b.SourceID, &b.CoverKey, &b.CoverColor, &b.InfoMissing, &b.CreatedAt, &b.LastOpenedAt, &b.HighlightCount); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errNotFound
 		}

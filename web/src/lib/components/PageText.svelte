@@ -21,12 +21,15 @@
     onhighlight,
     onupdate,
     onremove,
+    onactive,
   }: {
     doc: PageDoc
     passages: Passage[]
     onhighlight: (start: number, end: number) => void
     onupdate: (id: string, start: number, end: number) => void
     onremove: (id: string) => void
+    /** A mark or a long-press is being dragged (search gets out of the way). */
+    onactive?: (active: boolean) => void
   } = $props()
 
   /** The words of each block, numbered across the page; highlights are ranges of them. */
@@ -38,6 +41,28 @@
   let sel = $state<Sel | null>(null)
   let dragging = $state(false)
   let copied = $state(false)
+
+  $effect(() => onactive?.(dragging))
+
+  /**
+   * Selects words a to b, with marks and toolbar, and scrolls the first into view, a third of the
+   * way down what's visible (above the keyboard, if it's open). Search uses this.
+   */
+  export function selectWords(a: number, b: number) {
+    if (!flat.length) return
+    a = Math.max(0, Math.min(flat.length - 1, a))
+    b = Math.max(a, Math.min(flat.length - 1, b))
+    sel = { a, b, id: null }
+    copied = false
+    tick().then(() => {
+      const el = spanOf(a)
+      if (!el) return
+      const vv = window.visualViewport
+      const r = el.getBoundingClientRect()
+      const want = (vv?.offsetTop ?? 0) + (vv?.height ?? window.innerHeight) * 0.3
+      window.scrollBy({ top: r.top - want, behavior: 'smooth' })
+    })
+  }
 
   // A new page clears the selection.
   $effect(() => {

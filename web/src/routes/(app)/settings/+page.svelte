@@ -110,7 +110,7 @@
     <div class="mt-3 h-40 animate-pulse rounded-xl border bg-card"></div>
   {:else}
     <div role="radiogroup" aria-label="How pages are read" class="mt-3 grid gap-2">
-      {#each [{ value: 'device' as const, icon: Smartphone, label: 'On your phone', note: 'Free and private: the photo never leaves your phone. Plain text, and less accurate.' }, { value: 'openai' as const, icon: Sparkles, label: 'OpenAI, with your key', note: 'Best results: keeps italics, quotations and the page’s layout. Uses your OpenAI credit.' }] as o (o.value)}
+      {#each [{ value: 'openai' as const, icon: Sparkles, label: 'OpenAI, with your key', recommended: true, note: 'The most accurate: reads the whole page and keeps italics, quotations and the layout. Uses your OpenAI credit.' }, { value: 'device' as const, icon: Smartphone, label: 'On your phone', recommended: false, note: 'Free and private: the photo never leaves your phone. Plain text, and less accurate. Also used when OpenAI can’t read a page.' }] as o (o.value)}
         {@const disabled = o.value === 'openai' && !decoding.openai.hasKey}
         <button
           type="button"
@@ -125,7 +125,10 @@
         >
           <o.icon class="mt-0.5 size-5 shrink-0 text-primary" />
           <span class="min-w-0">
-            <span class="block font-semibold">{o.label}</span>
+            <span class="flex flex-wrap items-center gap-2 font-semibold">
+              {o.label}
+              {#if o.recommended}<span class="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Recommended</span>{/if}
+            </span>
             <span class="mt-0.5 block text-sm text-muted-foreground">{o.note}{disabled ? ' Add your key below first.' : ''}</span>
           </span>
         </button>

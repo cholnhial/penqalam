@@ -31,6 +31,8 @@ export async function signOut() {
   } finally {
     session.user = null
     session.loaded = true
+    // The page open in Capture belongs to this reader.
+    await import('./capture/current.svelte').then((m) => m.clearCurrent()).catch(() => {})
   }
 }
 

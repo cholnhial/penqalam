@@ -74,7 +74,7 @@ API (`/api/…`, signed in): `GET catalog/search?q=`, `GET catalog/isbn/{isbn}`,
 `{manual: {title, author, isbn}}`; `409 already_added` returns the existing book), `GET books/{id}`,
 `POST books/{id}/refresh`, `DELETE books/{id}`. `503 catalog_unavailable` means every catalog failed.
 
-## Capture (preview)
+## Capture
 `/capture` photographs a page and reads it, as taken (nothing cropped or painted out), into a digital page (`PageDoc`: blocks of styled text, like an ebook).
 Decoders are pluggable (`web/src/lib/capture/decoders/`, and `internal/decode` on the server):
 - **OpenAI**, with the reader's own key from Settings: the server sends the page to the Responses API with a prompt that transcribes it in the book's own format and style (`internal/decode/openai.go`). Keys are sealed with AES-256-GCM under `DATA_DIR/secret.key` (`internal/secret`) and only the last 4 characters are shown. `OPENAI_BASE_URL` points the server at a fake for tests.
@@ -84,7 +84,15 @@ The page is shown as text and highlighted like an e-reader: long-press a word, d
 An opt-in live test reads real photos with OpenAI: `OPENAI_API_KEY=… PENQALAM_LIVE_IMAGES=page.jpg go test ./internal/decode -run Live -v`.
 The OCR engine and English model are copied from `node_modules` into `web/static/ocr/<versions>/` at build time (`web/ocr.config.js`).
 They are served by Penqalam with permanent caching; nothing is fetched from a CDN, and the photo is not uploaded.
-Nothing is saved yet: this stage is for judging the reading and highlighting on real books.
+
+Capture asks which book the page is from. A floating search finds a phrase on the page and selects it (`findPhrase` in `doc.ts`, `PageSearch.svelte`).
+
+## Highlights
+Highlights are saved to the book as they're made, each with the page number read from the photo (editable) and which decoder read the page (`internal/highlights`).
+The server keeps only the highlight: no page photo and no page text. The open page (its text, photo and highlights) stays on the phone in IndexedDB until the reader takes a new photo or picks another book (`web/src/lib/capture/current.svelte.ts`), and is cleared on sign-out.
+
+API (`/api/…`, signed in): `GET books/{id}/highlights` (sorted by page, then by time), `POST books/{id}/highlights` (`{text, pageNumber, engine}` → 201), `PATCH highlights/{id}` (`{text?, pageNumber?, note?}`), `DELETE highlights/{id}` (204).
+Text is 1–5,000 characters, the page number up to 20 and the note up to 5,000 (`400 invalid`). Another reader's book or highlight is `404 not_found`. Writes are limited to 120 per reader, refilled at 2 a second (`429`). Deleting a book deletes its highlights; `GET books` and `GET books/{id}` report `highlightCount`.
 
 ## Backups
 `penqalam backup` writes a consistent snapshot of the database (`VACUUM INTO`, safe while the

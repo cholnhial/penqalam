@@ -20,6 +20,7 @@ import (
 	"github.com/cholnhial/penqalam/internal/catalog"
 	"github.com/cholnhial/penqalam/internal/db"
 	"github.com/cholnhial/penqalam/internal/decode"
+	"github.com/cholnhial/penqalam/internal/highlights"
 	"github.com/cholnhial/penqalam/internal/mail"
 	"github.com/cholnhial/penqalam/internal/secret"
 	"github.com/cholnhial/penqalam/internal/server"
@@ -91,6 +92,8 @@ func main() {
 	})
 	booksSvc := books.New(database, cat, authSvc)
 	go booksSvc.RunCleanup(ctx, time.Hour)
+	highlightsSvc := highlights.New(database, authSvc)
+	go highlightsSvc.RunCleanup(ctx, time.Hour)
 
 	// Page decoders that run on the server, with the reader's own key. Readers' keys are sealed
 	// with DATA_DIR/secret.key, created on first start. OPENAI_BASE_URL points tests at a fake.
@@ -114,7 +117,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(static, version, authSvc, booksSvc, settingsSvc),
+		Handler:           server.New(static, version, authSvc, booksSvc, highlightsSvc, settingsSvc),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Long enough to upload a page photo and wait for OpenAI to read it (up to 55 s, inside
 		// nginx's 60 s proxy_read_timeout).

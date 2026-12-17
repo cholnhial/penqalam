@@ -116,3 +116,50 @@ export function docText(doc: PageDoc): string {
   const flat = docTokens(doc).flat()
   return rangeText(flat, 0, flat.length - 1)
 }
+
+/** Folds what shouldn't matter when searching: case, curly quotes, dash kinds. */
+const fold = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[‘’‛′`]/g, "'")
+    .replace(/[“”„″]/g, '"')
+    .replace(/[‐‑‒–—―−]/g, '-')
+
+/**
+ * Finds a phrase on the page: every place it occurs, as token ranges [a, b] (whole words, so a
+ * match that starts or ends inside a word takes the whole word). Ignores case, curly or straight
+ * quotes, dash kinds and extra spaces, and footnote markers; matches across lines and blocks.
+ */
+export function findPhrase(flat: DocToken[], query: string): [number, number][] {
+  const q = fold(query).replace(/\s+/g, ' ').trim()
+  if (!q) return []
+  // The page as one string of words separated by single spaces, remembering where each starts.
+  const starts: number[] = []
+  let text = ''
+  for (const t of flat) {
+    const word = fold(
+      t.pieces
+        .filter((p) => !p.sup)
+        .map((p) => p.text)
+        .join(''),
+    )
+    if (text) text += ' '
+    starts.push(text.length)
+    text += word
+  }
+  const tokenAt = (i: number) => {
+    let lo = 0
+    let hi = starts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (starts[mid] <= i) lo = mid
+      else hi = mid - 1
+    }
+    return lo
+  }
+  const out: [number, number][] = []
+  for (let i = text.indexOf(q); i !== -1; i = text.indexOf(q, i + q.length)) {
+    out.push([tokenAt(i), tokenAt(i + q.length - 1)])
+  }
+  return out
+}

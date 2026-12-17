@@ -1,59 +1,74 @@
 <script lang="ts">
-  // Capture (preview): photograph a page; it's read as taken (by OpenAI with the reader's own
-  // key, or on the phone), then shown as text to highlight like an e-reader. Nothing is
-  // saved yet; this stage is for judging the reading and the highlighting on real books.
-  import { onDestroy, onMount } from 'svelte'
+  // Capture: pick the book, photograph a page; it's read as taken (by OpenAI with the reader's
+  // own key, or on the phone) and shown as text to highlight like an e-reader. Each highlight
+  // is saved to the book as it's made, with the page number. The page itself stays on this
+  // device, open until the next photo, so the reader can come back and highlight more.
+  import { onMount } from 'svelte'
+  import { goto } from '$app/navigation'
   import { page as route } from '$app/state'
+  import { toast } from 'svelte-sonner'
   import Camera from '@lucide/svelte/icons/camera'
   import ImageIcon from '@lucide/svelte/icons/image'
   import X from '@lucide/svelte/icons/x'
   import Copy from '@lucide/svelte/icons/copy'
   import Check from '@lucide/svelte/icons/check'
+  import CircleAlert from '@lucide/svelte/icons/circle-alert'
+  import LoaderCircle from '@lucide/svelte/icons/loader-circle'
   import ZoomIn from '@lucide/svelte/icons/zoom-in'
   import ZoomOut from '@lucide/svelte/icons/zoom-out'
   import RotateCw from '@lucide/svelte/icons/rotate-cw'
-  import FlaskConical from '@lucide/svelte/icons/flask-conical'
+  import Plus from '@lucide/svelte/icons/plus'
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert'
+  import Sparkles from '@lucide/svelte/icons/sparkles'
   import { Button } from '$lib/components/ui/button'
+  import { Input } from '$lib/components/ui/input'
   import BookCover from '$lib/components/BookCover.svelte'
   import PageText from '$lib/components/PageText.svelte'
-  import { byline, getBook, type Book } from '$lib/books'
+  import PageSearch from '$lib/components/PageSearch.svelte'
+  import { byline, getBook, listBooks, type Book } from '$lib/books'
   import { getDecoding, type Decoding } from '$lib/decoding'
-  import { decode, rotate, toPhoto, type Photo } from '$lib/capture/image'
-  import { docTokens, rangeText, type PageDoc, type Turn } from '$lib/capture/doc'
+  import { addHighlight, deleteHighlight, updateHighlight } from '$lib/highlights'
+  import { decode, rotate } from '$lib/capture/image'
+  import { docTokens, rangeText, type Turn } from '$lib/capture/doc'
   import { decodePage, type DecodeInput } from '$lib/capture/decoders'
   import { makePassage } from '$lib/capture/text'
-  import type { Passage } from '$lib/capture/types'
+  import { current, loadCurrent, persist, type OpenPage, type OpenPassage } from '$lib/capture/current.svelte'
   import { cn } from '$lib/utils'
 
-  type Phase = 'empty' | 'working' | 'done' | 'error'
-  let phase = $state<Phase>('empty')
-  let status = $state('')
-  let progress = $state(0)
-  let errorMessage = $state('')
-
-  let photo = $state<Photo | null>(null)
-  /** The photo turned upright: where Rotate starts from. */
-  let base: HTMLCanvasElement | null = null
-  let doc = $state<PageDoc | null>(null)
-  const flat = $derived(doc ? docTokens(doc).flat() : [])
-  let passages = $state<Passage[]>([])
-  let view = $state<'text' | 'photo'>('text')
-  let zoom = $state(1)
-  let copiedId = $state<string | null>(null)
-  /** Why OpenAI didn't read this page, when the phone did instead. */
-  let notice = $state('')
-  let stats = $state<{ ms: number; firstRun: boolean; turned: Turn } | null>(null)
-
-  // The book the page is from (Capture a page, on a book's screen).
+  // --- the book ---
+  const bookId = $derived(Number(route.url.searchParams.get('book')) || 0)
+  const picking = $derived(route.url.searchParams.has('pick'))
   let book = $state<Book | null>(null)
   $effect(() => {
-    const id = Number(route.url.searchParams.get('book'))
+    const id = bookId
     if (!id) return void (book = null)
     getBook(id).then(
-      (b) => (book = b),
-      () => (book = null),
+      (b) => id === bookId && (book = b),
+      () => id === bookId && (book = null),
     )
+  })
+
+  // Capture from the bottom bar: back to the open page if there is one, else choose a book.
+  let books = $state<Book[] | null>(null)
+  let filter = $state('')
+  let booksError = $state('')
+  onMount(async () => {
+    await loadCurrent()
+    if (!bookId && !picking && current.page) {
+      goto(`/capture?book=${current.page.bookId}`, { replaceState: true })
+    }
+  })
+  $effect(() => {
+    if (bookId || books) return
+    listBooks().then(
+      (r) => (books = r.books),
+      () => (booksError = "Couldn't load your books. Check your connection."),
+    )
+  })
+  const shown = $derived.by(() => {
+    const q = filter.trim().toLowerCase()
+    const all = books ?? []
+    return q ? all.filter((b) => (b.title + ' ' + b.authors.join(' ')).toLowerCase().includes(q)) : all
   })
 
   // How pages are read (Settings). Unknown (offline, say) means on the phone.
@@ -66,18 +81,41 @@
   })
   const usesOpenAI = $derived(decoding?.decoder === 'openai' && decoding.openai.hasKey)
 
+  // --- the open page ---
+  const open = $derived<OpenPage | null>(current.page && current.page.bookId === bookId ? current.page : null)
+  const flat = $derived(open ? docTokens(open.doc).flat() : [])
+  let photoURL = $state('')
+  $effect(() => {
+    const blob = open?.photo
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
+    photoURL = url
+    return () => URL.revokeObjectURL(url)
+  })
+
+  let working = $state(false)
+  let status = $state('')
+  let progress = $state(0)
+  let errorMessage = $state('')
+  let view = $state<'text' | 'photo'>('text')
+  let zoom = $state(1)
+  let copiedId = $state<string | null>(null)
+  let pageText = $state<ReturnType<typeof PageText> | null>(null)
+  let search = $state<ReturnType<typeof PageSearch> | null>(null)
+  let marking = $state(false)
+
   let cameraInput = $state<HTMLInputElement | null>(null)
   let galleryInput = $state<HTMLInputElement | null>(null)
   let run = 0
 
-  onDestroy(() => photo && URL.revokeObjectURL(photo.url))
-
   const tickFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
+  const jpeg = (c: HTMLCanvasElement) =>
+    new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error('encode'))), 'image/jpeg', 0.85))
 
   async function chosen(input: HTMLInputElement | null) {
     const file = input?.files?.[0]
     if (input) input.value = ''
-    if (!file) return
+    if (!file || !bookId) return
     const mine = begin()
     try {
       await tickFrame()
@@ -90,20 +128,19 @@
   /** Turns the page a quarter turn clockwise. The phone reads it again; OpenAI's reading
    * doesn't depend on which way up the photo is, so only the photo turns. */
   async function rotateQuarter() {
-    if (!base || !stats || !doc) return
-    const turned = ((stats.turned + 90) % 360) as Turn
-    if (doc.engine === 'openai') {
-      base = rotate(base, 90)
-      const p = await toPhoto(base)
-      if (photo) URL.revokeObjectURL(photo.url)
-      photo = p
-      stats = { ...stats, turned }
+    const page = open
+    if (!page) return
+    const turned = ((page.stats.turned + 90) % 360) as Turn
+    const upright = rotate(await decode(page.photo), 90)
+    if (page.doc.engine === 'openai') {
+      page.photo = await jpeg(upright)
+      page.stats.turned = turned
+      persist()
       return
     }
-    const before = base
     const mine = begin()
     try {
-      await read(mine, { photo: rotate(before, 90), turned, findUpright: false })
+      await read(mine, { photo: upright, turned, findUpright: false })
     } catch (e) {
       failed(mine, e)
     }
@@ -111,14 +148,9 @@
 
   function begin(): number {
     const mine = ++run
-    if (photo) URL.revokeObjectURL(photo.url)
-    photo = null
-    doc = null
-    passages = []
-    stats = null
-    notice = ''
+    working = true
+    errorMessage = ''
     view = 'text'
-    phase = 'working'
     status = 'Preparing the photo…'
     progress = 0
     return mine
@@ -128,7 +160,7 @@
     if (mine !== run) return
     console.error(e)
     errorMessage = "Couldn't read this photo. Try again, or take a new one."
-    phase = 'error'
+    working = false
   }
 
   async function read(mine: number, input: DecodeInput) {
@@ -138,77 +170,185 @@
       progress = p
     })
     if (mine !== run) return
-    const p = await toPhoto(out.upright)
-    if (mine !== run) return URL.revokeObjectURL(p.url)
-    base = out.upright
-    photo = p
-    doc = out.doc
-    notice = out.notice ?? ''
-    passages = []
-    stats = { ms: out.ms, firstRun: !!out.firstRun, turned: out.turned }
-    phase = 'done'
+    const photo = await jpeg(out.upright)
+    if (mine !== run) return
+    // The new page replaces the open one. Its highlights are already saved to their book.
+    current.page = {
+      bookId,
+      doc: out.doc,
+      photo,
+      passages: [],
+      pageNumber: out.doc.pageNumber ?? '',
+      stats: { ms: out.ms, firstRun: !!out.firstRun, turned: out.turned },
+      notice: out.notice ?? '',
+    }
+    persist()
+    working = false
   }
 
-  function reset() {
-    run++
-    if (photo) URL.revokeObjectURL(photo.url)
-    photo = null
-    phase = 'empty'
+  // --- saving highlights, as they're made ---
+  // Each highlight's saves run one after another (create, then changes, then delete), so a
+  // change made while it's being created isn't lost.
+  const chains = new Map<string, Promise<void>>()
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  function enqueue(id: string, job: () => Promise<void>) {
+    const next = (chains.get(id) ?? Promise.resolve()).then(job, job)
+    chains.set(id, next)
   }
 
-  // --- highlights ---
+  /** Saves a highlight's text and page number: creates it the first time, updates it after. */
+  function save(page: OpenPage, p: OpenPassage, delay = 0) {
+    p.state = 'saving'
+    clearTimeout(timers.get(p.id))
+    timers.set(
+      p.id,
+      setTimeout(
+        () =>
+          enqueue(p.id, async () => {
+            if (!page.passages.includes(p)) return // removed meanwhile
+            p.state = 'saving'
+            try {
+              if (p.serverId === undefined) {
+                const h = await addHighlight(page.bookId, { text: p.text, pageNumber: page.pageNumber, engine: page.doc.engine })
+                p.serverId = h.id
+              } else {
+                await updateHighlight(p.serverId, { text: p.text, pageNumber: page.pageNumber })
+              }
+              p.state = 'saved'
+            } catch {
+              p.state = 'error'
+            }
+            persist()
+          }),
+        delay,
+      ),
+    )
+    persist()
+  }
 
-  /** A new highlight; any it touches are merged into it. */
+  function forget(p: OpenPassage) {
+    clearTimeout(timers.get(p.id))
+    enqueue(p.id, async () => {
+      if (p.serverId !== undefined) await deleteHighlight(p.serverId).catch(() => {})
+    })
+  }
+
+  /** A new highlight; any it touches are merged into it (keeping the first saved one). */
   function highlight(a: number, b: number) {
+    const page = open
+    if (!page) return
     let start = Math.min(a, b)
     let end = Math.max(a, b)
-    const keep: Passage[] = []
-    for (const p of passages) {
+    const keep: OpenPassage[] = []
+    const merged: OpenPassage[] = []
+    for (const p of page.passages) {
       if (p.end < start || p.start > end) keep.push(p)
       else {
+        merged.push(p)
         start = Math.min(start, p.start)
         end = Math.max(end, p.end)
       }
     }
-    passages = [...keep, makePassage(flat, start, end)].sort((x, y) => x.start - y.start)
+    const into = merged.find((p) => p.serverId !== undefined) ?? merged[0]
+    for (const p of merged) if (p !== into) forget(p)
+    const text = rangeText(flat, start, end)
+    let id: string
+    if (into) {
+      into.start = start
+      into.end = end
+      into.text = text
+      into.edited = false
+      id = into.id
+      page.passages = [...keep, into].sort((x, y) => x.start - y.start)
+    } else {
+      const p: OpenPassage = { ...makePassage(flat, start, end), state: 'saving' }
+      id = p.id
+      page.passages = [...keep, p].sort((x, y) => x.start - y.start)
+    }
+    // Save the proxy that's now in the list.
+    save(page, page.passages.find((q) => q.id === id)!)
+    search?.close()
   }
 
   function update(id: string, start: number, end: number) {
-    passages = passages.map((p) =>
-      p.id !== id || (p.start === start && p.end === end) ? p : { ...p, start, end, text: rangeText(flat, start, end), edited: false },
-    )
+    const page = open
+    const p = page?.passages.find((q) => q.id === id)
+    if (!page || !p || (p.start === start && p.end === end)) return
+    p.start = start
+    p.end = end
+    p.text = rangeText(flat, start, end)
+    p.edited = false
+    save(page, p, 700) // marks move in bursts: save once they settle
   }
 
   function remove(id: string) {
-    passages = passages.filter((p) => p.id !== id)
+    const page = open
+    const p = page?.passages.find((q) => q.id === id)
+    if (!page || !p) return
+    const snapshot = $state.snapshot(p)
+    page.passages = page.passages.filter((q) => q.id !== id)
+    forget(p)
+    persist()
+    toast('Highlight removed.', {
+      duration: 5000,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          if (current.page !== page) return
+          const back: OpenPassage = { ...snapshot, serverId: undefined, state: 'saving' }
+          page.passages = [...page.passages, back].sort((x, y) => x.start - y.start)
+          save(page, page.passages.find((q) => q.id === back.id)!)
+        },
+      },
+    })
   }
 
-  async function copy(p: Passage) {
+  function edit(id: string, text: string) {
+    const page = open
+    const p = page?.passages.find((q) => q.id === id)
+    if (!page || !p) return
+    p.text = text
+    p.edited = true
+    if (text.trim()) save(page, p, 800)
+  }
+
+  function setPageNumber(value: string) {
+    const page = open
+    if (!page) return
+    const v = value.trim().slice(0, 20)
+    if (v === page.pageNumber) return
+    page.pageNumber = v
+    for (const p of page.passages) save(page, p)
+    persist()
+  }
+
+  async function copy(text: string, id: string) {
     try {
-      await navigator.clipboard.writeText(p.text)
-      copiedId = p.id
-      setTimeout(() => copiedId === p.id && (copiedId = null), 1500)
+      await navigator.clipboard.writeText(text)
+      copiedId = id
+      setTimeout(() => copiedId === id && (copiedId = null), 1500)
     } catch {
       // Clipboard blocked; the text can still be selected in the box.
     }
   }
 
+  const saved = $derived(open ? open.passages.filter((p) => p.state === 'saved').length : 0)
+
   const secs = (ms: number) => (ms / 1000).toFixed(1) + ' s'
-  const reader = $derived(
-    doc?.engine === 'openai' ? `Read by OpenAI${doc.model ? ` (${doc.model})` : ''}` : 'Read on your phone (Tesseract 7)',
-  )
-  const statsLine = $derived(
-    stats && doc
-      ? [
-          `${reader} in ${secs(stats.ms)}${stats.firstRun ? ', first run' : ''}`,
-          `${flat.length} words`,
-          doc.confidence !== undefined ? `${Math.round(doc.confidence)}% sure` : '',
-          stats.turned ? `turned ${stats.turned}°` : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '',
-  )
+  const statsLine = $derived.by(() => {
+    if (!open) return ''
+    const { doc, stats } = open
+    const reader = doc.engine === 'openai' ? `Read by OpenAI${doc.model ? ` (${doc.model})` : ''}` : 'Read on your phone (Tesseract 7)'
+    return [
+      `${reader} in ${secs(stats.ms)}${stats.firstRun ? ', first run' : ''}`,
+      `${flat.length} words`,
+      doc.confidence !== undefined ? `${Math.round(doc.confidence)}% sure` : '',
+      stats.turned ? `turned ${stats.turned}°` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  })
 </script>
 
 <svelte:head><title>Capture · Penqalam</title></svelte:head>
@@ -218,147 +358,212 @@
 
 <header class="flex items-center justify-between gap-4">
   <h1 class="font-serif text-3xl font-semibold md:text-4xl">Capture</h1>
-  {#if phase !== 'empty'}
+  {#if bookId && (open || working || errorMessage)}
     <Button variant="ghost" class="h-11 gap-2" onclick={() => cameraInput?.click()}>
       <Camera class="size-4" /> New photo
     </Button>
   {/if}
 </header>
 
-{#if book}
-  <a href="/books/{book.id}" class="mt-3 flex items-center gap-3 rounded-lg border bg-card p-2 pr-4 hover:bg-muted" data-testid="capture-book">
-    <BookCover {book} size="S" class="w-9 shrink-0" />
-    <span class="min-w-0">
-      <span class="block truncate font-serif text-base font-medium">{book.title}</span>
-      {#if book.authors.length}<span class="block truncate text-sm text-muted-foreground">{byline(book.authors)}</span>{/if}
-    </span>
-  </a>
-{/if}
-
-<p class="mt-3 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
-  <FlaskConical class="mt-0.5 size-4 shrink-0" />
-  <span>
-    Preview: Capture is being tested, and nothing is saved yet.
-    {#if usesOpenAI}Pages are read by OpenAI with your key.{:else}Pages are read on your phone. <a href="/settings#reading" class="underline">Use OpenAI</a> for better results.{/if}
-  </span>
-</p>
-
-{#if phase === 'empty'}
-  <div class="mx-auto flex max-w-sm flex-col items-center py-14 text-center">
-    <div class="grid size-16 place-items-center rounded-2xl bg-muted text-muted-foreground"><Camera class="size-7" /></div>
-    <h2 class="mt-6 font-serif text-2xl font-medium">Photograph a page</h2>
-    <p class="mt-2 text-muted-foreground">
-      Penqalam turns the page into text, then you highlight the passages you want. Lay the page flat and use good light.
-    </p>
-    <div class="mt-6 grid w-full gap-2">
-      <Button class="h-11 text-base" onclick={() => cameraInput?.click()}><Camera class="size-4" /> Take a photo</Button>
-      <Button variant="outline" class="h-11 text-base" onclick={() => galleryInput?.click()}><ImageIcon class="size-4" /> Choose a photo</Button>
-    </div>
-  </div>
-{:else if phase === 'working'}
-  <div class="mt-6" role="status" aria-live="polite">
-    <div class="h-1 overflow-hidden rounded-full bg-muted">
-      <div class="h-full rounded-full bg-primary transition-[width] duration-300" style:width="{Math.round(progress * 100)}%"></div>
-    </div>
-    <p class="mt-2 text-sm text-muted-foreground">{status}</p>
-  </div>
-{:else if phase === 'error'}
-  <div class="mt-6 rounded-lg border border-destructive/40 p-4" role="alert">
-    <p>{errorMessage}</p>
-    <div class="mt-3 flex gap-2">
-      <Button onclick={() => cameraInput?.click()}>Take a photo</Button>
-      <Button variant="outline" onclick={reset}>Start over</Button>
-    </div>
-  </div>
-{:else if phase === 'done' && photo && doc}
-  <div class="mt-4 flex items-center justify-between gap-2">
-    <div class="inline-flex rounded-lg bg-muted p-0.5 text-sm" role="tablist" aria-label="Show">
-      {#each [{ v: 'text' as const, label: 'Text' }, { v: 'photo' as const, label: 'Photo' }] as t (t.v)}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === t.v}
-          class={cn('h-9 rounded-md px-4 font-medium', view === t.v ? 'bg-background shadow-sm' : 'text-muted-foreground')}
-          onclick={() => (view = t.v)}>{t.label}</button
-        >
-      {/each}
-    </div>
-    {#if view === 'photo'}
-      <div class="flex shrink-0 items-center gap-1">
-        <Button variant="ghost" size="icon" class="size-9" aria-label="Rotate the page" title="Rotate the page" onclick={rotateQuarter}>
-          <RotateCw class="size-4" />
-        </Button>
-        <Button variant="ghost" size="icon" class="size-9" aria-label="Zoom out" disabled={zoom <= 1} onclick={() => (zoom = Math.max(1, zoom - 0.5))}>
-          <ZoomOut class="size-4" />
-        </Button>
-        <Button variant="ghost" size="icon" class="size-9" aria-label="Zoom in" disabled={zoom >= 3} onclick={() => (zoom = Math.min(3, zoom + 0.5))}>
-          <ZoomIn class="size-4" />
-        </Button>
+{#if !bookId}
+  <!-- Which book? -->
+  <section class="mt-6" aria-labelledby="pick-title" data-testid="book-picker">
+    <h2 id="pick-title" class="font-serif text-2xl font-medium">Which book is this page from?</h2>
+    {#if booksError}
+      <p class="mt-4 text-destructive" role="alert">{booksError}</p>
+    {:else if !books}
+      <div class="mt-4 grid gap-2">
+        {#each [0, 1, 2] as i (i)}<div class="h-16 animate-pulse rounded-lg border bg-card"></div>{/each}
       </div>
-    {/if}
-  </div>
-
-  {#if view === 'text'}
-    {#if notice}
-      <p class="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm" role="status" data-testid="capture-notice">
-        <TriangleAlert class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-        <span>{notice}</span>
-      </p>
-    {/if}
-    {#if !doc || flat.length === 0}
-      <p class="mt-6 text-muted-foreground">
-        No text found on this photo. Try <button type="button" class="underline" onclick={() => (view = 'photo')}>rotating it</button>, or take a closer
-        photo in good light.
-      </p>
+    {:else if books.length === 0}
+      <p class="mt-3 text-muted-foreground">Add a book to your library first, then capture its pages.</p>
+      <Button href="/scan" class="mt-4 h-11 px-5 text-base"><Plus class="size-4" /> Add a book</Button>
     {:else}
-      <p class="mt-3 text-sm text-muted-foreground">
-        <span class="pointer-fine:hidden">Long-press a word to start a highlight, then drag the marks to its ends.</span>
-        <span class="hidden pointer-fine:inline">Drag across words, or click one, to start a highlight. Drag the marks to adjust it.</span>
-      </p>
-      <article class="mt-3 rounded-lg border bg-card px-5 py-6 sm:px-8" data-testid="capture-text">
-        <PageText {doc} {passages} onhighlight={highlight} onupdate={update} onremove={remove} />
-      </article>
+      {#if books.length > 5}
+        <Input class="mt-4 h-11 text-base" placeholder="Filter your books" aria-label="Filter your books" bind:value={filter} />
+      {/if}
+      <ul class="mt-3 grid gap-2">
+        {#each shown as b (b.id)}
+          <li>
+            <a href="/capture?book={b.id}" class="flex items-center gap-3 rounded-lg border bg-card p-2 pr-4 hover:bg-muted" data-testid="pick-book">
+              <BookCover book={b} size="S" class="w-9 shrink-0" />
+              <span class="min-w-0">
+                <span class="block truncate font-serif text-base font-medium">{b.title}</span>
+                {#if b.authors.length}<span class="block truncate text-sm text-muted-foreground">{byline(b.authors)}</span>{/if}
+              </span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+      {#if shown.length === 0}<p class="mt-3 text-muted-foreground">No books match.</p>{/if}
+      <Button href="/scan" variant="ghost" class="mt-3 h-11 gap-2"><Plus class="size-4" /> Add a book</Button>
     {/if}
-  {:else}
-    <div class="mt-2 max-h-[75dvh] overflow-auto rounded-lg border bg-muted">
-      <div style:width="{zoom * 100}%">
-        <img src={photo.url} alt="The photographed page" class="block h-auto w-full" />
-      </div>
-    </div>
+  </section>
+{:else}
+  <div class="mt-3 flex items-center gap-3 rounded-lg border bg-card p-2" data-testid="capture-book">
+    <a href="/books/{bookId}" class="flex min-w-0 flex-1 items-center gap-3">
+      {#if book}<BookCover {book} size="S" class="w-9 shrink-0" />{:else}<span class="aspect-[2/3] w-9 shrink-0 rounded-[3px] bg-muted"></span>{/if}
+      <span class="min-w-0">
+        <span class="block truncate font-serif text-base font-medium">{book?.title ?? ''}</span>
+        {#if book?.authors.length}<span class="block truncate text-sm text-muted-foreground">{byline(book.authors)}</span>{/if}
+      </span>
+    </a>
+    <Button href="/capture?pick" variant="ghost" class="h-10 shrink-0 px-3 text-sm">Change</Button>
+  </div>
+
+  {#if decoding && !usesOpenAI}
+    <p class="mt-3 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
+      <Sparkles class="mt-0.5 size-4 shrink-0" />
+      <span>Pages are read on your phone. <a href="/settings#reading" class="underline">Use OpenAI</a> for the most accurate text.</span>
+    </p>
   {/if}
 
-  <p class="mt-3 text-xs text-muted-foreground" data-testid="capture-stats">{statsLine}</p>
+  {#if working}
+    <div class="mt-6" role="status" aria-live="polite">
+      <div class="h-1 overflow-hidden rounded-full bg-muted">
+        <div class="h-full rounded-full bg-primary transition-[width] duration-300" style:width="{Math.round(progress * 100)}%"></div>
+      </div>
+      <p class="mt-2 text-sm text-muted-foreground">{status}</p>
+    </div>
+  {:else if errorMessage}
+    <div class="mt-6 rounded-lg border border-destructive/40 p-4" role="alert">
+      <p>{errorMessage}</p>
+      <div class="mt-3 flex gap-2">
+        <Button onclick={() => cameraInput?.click()}>Take a photo</Button>
+        <Button variant="outline" onclick={() => galleryInput?.click()}>Choose a photo</Button>
+      </div>
+    </div>
+  {:else if !open}
+    <div class="mx-auto flex max-w-sm flex-col items-center py-12 text-center">
+      <div class="grid size-16 place-items-center rounded-2xl bg-muted text-muted-foreground"><Camera class="size-7" /></div>
+      <h2 class="mt-6 font-serif text-2xl font-medium">Photograph a page</h2>
+      <p class="mt-2 text-muted-foreground">
+        Penqalam turns the page into text, then you highlight the passages you want. Each highlight is saved to the book with its page number.
+      </p>
+      <div class="mt-6 grid w-full gap-2">
+        <Button class="h-11 text-base" onclick={() => cameraInput?.click()}><Camera class="size-4" /> Take a photo</Button>
+        <Button variant="outline" class="h-11 text-base" onclick={() => galleryInput?.click()}><ImageIcon class="size-4" /> Choose a photo</Button>
+      </div>
+    </div>
+  {:else}
+    <div class="mt-4 flex items-center justify-between gap-2">
+      <div class="inline-flex rounded-lg bg-muted p-0.5 text-sm" role="tablist" aria-label="Show">
+        {#each [{ v: 'text' as const, label: 'Text' }, { v: 'photo' as const, label: 'Photo' }] as t (t.v)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === t.v}
+            class={cn('h-9 rounded-md px-4 font-medium', view === t.v ? 'bg-background shadow-sm' : 'text-muted-foreground')}
+            onclick={() => (view = t.v)}>{t.label}</button
+          >
+        {/each}
+      </div>
+      {#if view === 'photo'}
+        <div class="flex shrink-0 items-center gap-1">
+          <Button variant="ghost" size="icon" class="size-9" aria-label="Rotate the page" title="Rotate the page" onclick={rotateQuarter}>
+            <RotateCw class="size-4" />
+          </Button>
+          <Button variant="ghost" size="icon" class="size-9" aria-label="Zoom out" disabled={zoom <= 1} onclick={() => (zoom = Math.max(1, zoom - 0.5))}>
+            <ZoomOut class="size-4" />
+          </Button>
+          <Button variant="ghost" size="icon" class="size-9" aria-label="Zoom in" disabled={zoom >= 3} onclick={() => (zoom = Math.min(3, zoom + 0.5))}>
+            <ZoomIn class="size-4" />
+          </Button>
+        </div>
+      {:else}
+        <label class="flex items-center gap-1.5 text-sm text-muted-foreground">
+          Page
+          <input
+            class="h-9 w-20 rounded-md border bg-background px-2 text-base text-foreground placeholder:text-muted-foreground/70"
+            placeholder="?"
+            aria-label="Page number"
+            data-testid="page-number-field"
+            value={open.pageNumber}
+            maxlength={20}
+            onchange={(e) => setPageNumber((e.currentTarget as HTMLInputElement).value)}
+            onkeydown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+          />
+        </label>
+      {/if}
+    </div>
 
-  <section class="mt-6" aria-labelledby="highlights">
-    <h2 id="highlights" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-      Highlights{passages.length ? ` · ${passages.length}` : ''}
-    </h2>
-    {#if passages.length === 0}
-      <p class="mt-3 text-muted-foreground">Nothing highlighted yet.</p>
+    {#if view === 'text'}
+      {#if open.notice}
+        <p class="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm" role="status" data-testid="capture-notice">
+          <TriangleAlert class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>{open.notice}</span>
+        </p>
+      {/if}
+      {#if flat.length === 0}
+        <p class="mt-6 text-muted-foreground">
+          No text found on this photo. Try <button type="button" class="underline" onclick={() => (view = 'photo')}>rotating it</button>, or take a closer
+          photo in good light.
+        </p>
+      {:else}
+        <p class="mt-3 text-sm text-muted-foreground">
+          <span class="pointer-fine:hidden">Long-press a word to start a highlight, or search for it.</span>
+          <span class="hidden pointer-fine:inline">Drag across words, or click one, to start a highlight, or search for it.</span>
+        </p>
+        <article class="mt-3 rounded-lg border bg-card px-5 py-6 sm:px-8" data-testid="capture-text">
+          <PageText
+            bind:this={pageText}
+            doc={open.doc}
+            passages={open.passages}
+            onhighlight={highlight}
+            onupdate={update}
+            onremove={remove}
+            onactive={(a) => (marking = a)}
+          />
+        </article>
+        <PageSearch bind:this={search} {flat} busy={marking} onselect={(a, b) => pageText?.selectWords(a, b)} />
+      {/if}
+    {:else}
+      <div class="mt-2 max-h-[75dvh] overflow-auto rounded-lg border bg-muted">
+        <div style:width="{zoom * 100}%">
+          <img src={photoURL} alt="The photographed page" class="block h-auto w-full" />
+        </div>
+      </div>
     {/if}
-    <ul class="mt-3 grid gap-3">
-      {#each passages as p (p.id)}
-        <li class="rounded-lg border border-l-4 border-l-hl-yellow bg-card p-3" data-testid="passage">
-          <div class="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>{p.edited ? 'Edited' : ''}</span>
-            <Button variant="ghost" size="icon" class="ml-auto size-8" aria-label="Copy highlight" onclick={() => copy(p)}>
-              {#if copiedId === p.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
-            </Button>
-            <Button variant="ghost" size="icon" class="size-8" aria-label="Remove highlight" onclick={() => remove(p.id)}>
-              <X class="size-4" />
-            </Button>
-          </div>
-          <textarea
-            class="mt-1 field-sizing-content min-h-12 w-full resize-none rounded-md bg-transparent p-1 font-serif text-lg leading-snug focus:ring-2 focus:ring-ring/50 focus:outline-none"
-            aria-label="Highlight text"
-            value={p.text}
-            oninput={(e) => {
-              const text = (e.currentTarget as HTMLTextAreaElement).value
-              passages = passages.map((q) => (q.id === p.id ? { ...q, text, edited: true } : q))
-            }}
-          ></textarea>
-        </li>
-      {/each}
-    </ul>
-  </section>
+
+    <p class="mt-3 text-xs text-muted-foreground" data-testid="capture-stats">{statsLine}</p>
+
+    <section class="mt-6" aria-labelledby="highlights">
+      <h2 id="highlights" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+        Highlights{open.passages.length ? ` · ${saved} saved` : ''}
+      </h2>
+      {#if open.passages.length === 0}
+        <p class="mt-3 text-muted-foreground">Nothing highlighted on this page yet. Highlights are saved to the book as you make them.</p>
+      {/if}
+      <ul class="mt-3 grid gap-3">
+        {#each open.passages as p (p.id)}
+          <li class="rounded-lg border border-l-4 border-l-hl-yellow bg-card p-3" data-testid="passage">
+            <div class="flex items-center gap-2 text-xs text-muted-foreground">
+              <span class="flex items-center gap-1" data-testid="save-state" data-state={p.state}>
+                {#if p.state === 'saved'}
+                  <Check class="size-3.5 text-primary" /> Saved{open.pageNumber ? ` · page ${open.pageNumber}` : ''}{p.edited ? ' · edited' : ''}
+                {:else if p.state === 'saving'}
+                  <LoaderCircle class="size-3.5 animate-spin" /> Saving…
+                {:else}
+                  <CircleAlert class="size-3.5 text-destructive" /> Not saved ·
+                  <button type="button" class="font-medium text-primary underline-offset-2 hover:underline" onclick={() => save(open, p)}>Retry</button>
+                {/if}
+              </span>
+              <Button variant="ghost" size="icon" class="ml-auto size-8" aria-label="Copy highlight" onclick={() => copy(p.text, p.id)}>
+                {#if copiedId === p.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
+              </Button>
+              <Button variant="ghost" size="icon" class="size-8" aria-label="Remove highlight" onclick={() => remove(p.id)}>
+                <X class="size-4" />
+              </Button>
+            </div>
+            <textarea
+              class="mt-1 field-sizing-content min-h-12 w-full resize-none rounded-md bg-transparent p-1 font-serif text-lg leading-snug focus:ring-2 focus:ring-ring/50 focus:outline-none"
+              aria-label="Highlight text"
+              value={p.text}
+              oninput={(e) => edit(p.id, (e.currentTarget as HTMLTextAreaElement).value)}
+            ></textarea>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
 {/if}
