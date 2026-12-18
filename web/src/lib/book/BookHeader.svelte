@@ -1,13 +1,28 @@
 <script lang="ts">
   // The book's header: a plain bar on the desk. Returning readers can log in at once and
-  // newcomers can jump to any chapter.
+  // newcomers can jump to any chapter. A signed-in reader (here for Privacy or Terms) gets a way
+  // back to where they came from instead.
   import List from '@lucide/svelte/icons/list'
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+  import { afterNavigate, goto } from '$app/navigation'
   import Logo from '$lib/components/Logo.svelte'
   import { Button } from '$lib/components/ui/button'
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
+  import { session } from '$lib/session.svelte'
   import type { Entry } from './Page.svelte'
 
   let { entries, onjump }: { entries: Entry[]; onjump: (view: number) => void } = $props()
+
+  // The app page this one was opened from (Settings, Register…); none when opened directly.
+  let from = $state('')
+  afterNavigate(({ from: f }) => {
+    if (f && f.url.pathname !== '/') from = f.url.pathname
+  })
+  const backLabel = $derived(from.startsWith('/settings') ? 'Back to Settings' : from ? 'Back' : 'Your library')
+  function back() {
+    if (from) history.back()
+    else goto('/library')
+  }
 </script>
 
 <header class="flex h-14 items-center justify-between gap-2 px-3 sm:px-5">
@@ -39,10 +54,17 @@
         {/each}
       </DropdownMenu.Content>
     </DropdownMenu.Root>
-    <Button href="/login" variant="ghost" class="h-10 px-2.5 text-[0.95rem] sm:px-3">Log in</Button>
-    <Button href="/register" class="h-10 px-3.5 text-[0.95rem]">
-      <span class="sm:hidden">Sign up</span>
-      <span class="max-sm:hidden">Create account</span>
-    </Button>
+    {#if session.user}
+      <Button onclick={back} class="h-10 px-3.5 text-[0.95rem]">
+        <ArrowLeft class="size-4" />
+        {backLabel}
+      </Button>
+    {:else}
+      <Button href="/login" variant="ghost" class="h-10 px-2.5 text-[0.95rem] sm:px-3">Log in</Button>
+      <Button href="/register" class="h-10 px-3.5 text-[0.95rem]">
+        <span class="sm:hidden">Sign up</span>
+        <span class="max-sm:hidden">Create account</span>
+      </Button>
+    {/if}
   </nav>
 </header>

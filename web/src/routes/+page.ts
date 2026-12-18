@@ -4,13 +4,17 @@
 // for anyone.
 import { browser } from '$app/environment'
 import { redirect } from '@sveltejs/kit'
-import { session } from '$lib/session.svelte'
+import { loadSession, session } from '$lib/session.svelte'
 
 export const ssr = true
 export const prerender = true
 
-export function load() {
+export function load({ url }) {
   if (!browser) return
-  const reading = new URLSearchParams(location.search).has('read')
-  if (!reading && session.loaded && session.user) redirect(307, '/library')
+  // The URL being opened, not location: on a click inside the app (Settings → Terms), location
+  // still holds the page being left.
+  if (!url.searchParams.has('read') && session.loaded && session.user) redirect(307, '/library')
+  // Privacy or Terms opened straight from a link or a new tab: find out (without holding up the
+  // page) whether it's a signed-in reader, so the header offers the way back and pages turn quietly.
+  if (url.searchParams.has('read') && !session.loaded) loadSession().catch(() => {})
 }

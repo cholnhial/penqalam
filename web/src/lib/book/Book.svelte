@@ -14,9 +14,13 @@
   import Page, { type Entry } from './Page.svelte'
   import InkDefs from './InkDefs.svelte'
   import BookHeader from './BookHeader.svelte'
+  import { session } from '$lib/session.svelte'
 
   const wide = new MediaQuery('(min-width: 960px) and (min-height: 620px)', true)
-  const still = new MediaQuery('(prefers-reduced-motion: reduce)', false)
+  const reduced = new MediaQuery('(prefers-reduced-motion: reduce)', false)
+  // Signed-in readers only come here for Privacy or Terms from inside the app: open at the page
+  // and turn without animation or nudges, as with reduced motion, so nothing distracts.
+  const still = $derived(reduced.current || !!session.user)
 
   // Server-rendered as spreads; a phone switches to single pages once mounted. Until then its
   // closed cover, centred, looks the same as the phone's first page.
@@ -100,7 +104,7 @@
     const t = turnFor(current, views, dir)
     if (!t) return false
     nudger?.turned()
-    if (still.current) {
+    if (still) {
       current += dir
       return true
     }
@@ -112,7 +116,7 @@
     target = Math.max(0, Math.min(views - 1, target))
     if (turn || drag?.turn || target === current) return
     nudger?.turned()
-    if (still.current) {
+    if (still) {
       current = target
       return
     }
@@ -174,7 +178,7 @@
     const done = e.type === 'pointerup' && completes(t.progress, d.v, d.dir)
     const to = d.dir === 1 ? (done ? 1 : 0) : done ? 0 : 1
     if (done) nudger?.turned()
-    if (still.current) {
+    if (still) {
       turn = null
       if (done) current += d.dir
       return
@@ -274,7 +278,7 @@
     nudger = new Nudger(performance.now())
     const timer = setInterval(() => {
       const now = performance.now()
-      if (!nudger || turn || drag || document.hidden || still.current) return
+      if (!nudger || turn || drag || document.hidden || still) return
       if (nudger.due(now, current === views - 1)) {
         nudger.nudged(now)
         nudge()
