@@ -96,15 +96,15 @@ func main() {
 	go highlightsSvc.RunCleanup(ctx, time.Hour)
 
 	// Page decoders that run on the server, with the reader's own key. Readers' keys are sealed
-	// with DATA_DIR/secret.key, created on first start. OPENAI_BASE_URL points tests at a fake.
+	// with DATA_DIR/secret.key, created on first start. OPENROUTER_BASE_URL points tests at a fake.
 	box, err := secret.Load(dataDir)
 	if err != nil {
 		log.Fatalf("secret: %v", err)
 	}
-	openai := decode.NewOpenAI(os.Getenv("OPENAI_BASE_URL"))
+	reader := decode.NewOpenRouter(os.Getenv("OPENROUTER_BASE_URL"))
 	decoders := decode.Registry{}
-	decoders.Add(openai)
-	settingsSvc := settings.New(database, box, decoders, openai, authSvc)
+	decoders.Add(reader)
+	settingsSvc := settings.New(database, box, decoders, reader, authSvc)
 	go settingsSvc.RunCleanup(ctx, time.Hour)
 
 	port := getenv("PORT", "8080")

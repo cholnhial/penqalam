@@ -8,26 +8,30 @@ import (
 	"time"
 )
 
-// TestLiveOpenAI reads real photos with OpenAI. It runs only when asked, as it spends the key's
-// credit:
+// TestLiveOpenRouter reads real photos through OpenRouter. It runs only when asked, as it spends
+// the key's credit:
 //
-//	OPENAI_API_KEY=… PENQALAM_LIVE_IMAGES=a.jpg,b.jpg [PENQALAM_LIVE_MODELS=gpt-5.4-mini,gpt-5.5] [PENQALAM_LIVE_DETAIL=high] go test -run Live -v ./internal/decode
-func TestLiveOpenAI(t *testing.T) {
-	key := os.Getenv("OPENAI_API_KEY")
-	images := os.Getenv("PENQALAM_LIVE_IMAGES")
-	if key == "" || images == "" {
-		t.Skip("set OPENAI_API_KEY and PENQALAM_LIVE_IMAGES to run")
+//	OPENROUTER_API_KEY=… PENQALAM_LIVE=1 [PENQALAM_LIVE_IMAGES=a.jpg,b.jpg] [PENQALAM_LIVE_MODELS=google/gemini-3.5-flash,…] go test -run Live -v ./internal/decode
+//
+// Images default to the repo root's page.jpg (p. 135) and page2.jpeg (p. 164, the page OpenAI's
+// filter stops on), kept locally and out of git; models default to every offered one. A model
+// that can't read p. 164 in full shouldn't be offered.
+func TestLiveOpenRouter(t *testing.T) {
+	key := os.Getenv("OPENROUTER_API_KEY")
+	if key == "" || os.Getenv("PENQALAM_LIVE") == "" && os.Getenv("PENQALAM_LIVE_IMAGES") == "" {
+		t.Skip("set OPENROUTER_API_KEY and PENQALAM_LIVE=1 (or PENQALAM_LIVE_IMAGES) to run")
 	}
-	models := Fallback
+	images := []string{"../../page.jpg", "../../page2.jpeg"}
+	if v := os.Getenv("PENQALAM_LIVE_IMAGES"); v != "" {
+		images = strings.Split(v, ",")
+	}
+	models := ModelIDs()
 	if m := os.Getenv("PENQALAM_LIVE_MODELS"); m != "" {
 		models = strings.Split(m, ",")
 	}
-	o := NewOpenAI(os.Getenv("OPENAI_BASE_URL"))
+	o := NewOpenRouter(os.Getenv("OPENROUTER_BASE_URL"))
 	o.Timeout = 3 * time.Minute
-	if d := os.Getenv("PENQALAM_LIVE_DETAIL"); d != "" {
-		o.Detail = d
-	}
-	for _, path := range strings.Split(images, ",") {
+	for _, path := range images {
 		img, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

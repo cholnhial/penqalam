@@ -126,7 +126,7 @@ func cleanPage(p string) (string, string) {
 	return p, ""
 }
 
-var engines = []string{"", "openai", "tesseract"}
+var engines = []string{"", "openrouter", "openai", "tesseract"} // "openai": highlights read before Stage 3d
 
 func (s *Service) handleAdd(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())

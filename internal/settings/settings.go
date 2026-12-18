@@ -1,5 +1,5 @@
 // Package settings keeps a reader's decoding settings (which decoder reads their page photos,
-// and their own OpenAI key, sealed) and runs server-side decoding with them.
+// and their own OpenRouter key, sealed) and runs server-side decoding with them.
 package settings
 
 import (
@@ -69,7 +69,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/settings/decoding", user(s.handleGet))
 	mux.HandleFunc("PUT /api/settings/decoding", write(s.handlePut))
-	mux.HandleFunc("DELETE /api/settings/openai-key", write(s.handleDeleteKey))
+	mux.HandleFunc("DELETE /api/settings/key", write(s.handleDeleteKey))
 	mux.HandleFunc("POST /api/decode", photo(s.handleDecode))
 }
 
@@ -89,13 +89,13 @@ func (s *Service) RunCleanup(ctx context.Context, interval time.Duration) {
 
 // view is what the app sees. The key itself is never sent back.
 type view struct {
-	Decoder string     `json:"decoder"`
-	OpenAI  openAIView `json:"openai"`
-	Models  []string   `json:"models"`
-	Default string     `json:"defaultModel"`
+	Decoder string         `json:"decoder"`
+	Reader  readerView     `json:"reader"`
+	Models  []decode.Model `json:"models"`
+	Default string         `json:"defaultModel"`
 }
 
-type openAIView struct {
+type readerView struct {
 	HasKey bool   `json:"hasKey"`
 	Hint   string `json:"hint,omitempty"`
 	Model  string `json:"model"`
@@ -104,14 +104,14 @@ type openAIView struct {
 	KeyLost bool `json:"keyLost,omitempty"`
 }
 
-func keyContext(userID int64) string { return fmt.Sprintf("openai|%d", userID) }
+func keyContext(userID int64) string { return fmt.Sprintf("openrouter|%d", userID) }
 
 // key opens the reader's stored key: "" when there is none.
 func (s *Service) key(userID int64, row *row) (string, error) {
-	if row == nil || len(row.openaiKey) == 0 {
+	if row == nil || len(row.apiKey) == 0 {
 		return "", nil
 	}
-	plain, err := s.box.Open(row.openaiKey, keyContext(userID))
+	plain, err := s.box.Open(row.apiKey, keyContext(userID))
 	if err != nil {
 		return "", err
 	}
@@ -119,32 +119,32 @@ func (s *Service) key(userID int64, row *row) (string, error) {
 }
 
 func (s *Service) view(ctx context.Context, userID int64, row *row) view {
-	v := view{Decoder: Device, Default: decode.DefaultModel, OpenAI: openAIView{Model: decode.DefaultModel}, Models: []string{}}
+	v := view{Decoder: Device, Default: decode.DefaultModel, Reader: readerView{Model: decode.DefaultModel}, Models: []decode.Model{}}
 	if row == nil {
 		return v
 	}
 	v.Decoder = row.decoder
-	if row.openaiModel != "" {
-		v.OpenAI.Model = row.openaiModel
+	if row.model != "" {
+		v.Reader.Model = row.model
 	}
 	key, err := s.key(userID, row)
 	switch {
 	case errors.Is(err, secret.ErrOpen):
-		v.OpenAI.KeyLost = true
+		v.Reader.KeyLost = true
 		v.Decoder = Device
 	case key != "":
-		v.OpenAI.HasKey = true
-		v.OpenAI.Hint = row.openaiKeyHint
-		v.Models = s.modelsFor(ctx, userID, key)
+		v.Reader.HasKey = true
+		v.Reader.Hint = row.keyHint
+		v.Models = offered(s.modelsFor(ctx, userID, key))
 	}
-	if !v.OpenAI.HasKey && v.Decoder != Device {
+	if !v.Reader.HasKey && v.Decoder != Device {
 		v.Decoder = Device
 	}
 	return v
 }
 
 // modelsFor lists the models the reader's key can use to read a page, cached for an hour. When
-// OpenAI can't be asked, the fallback list is offered.
+// OpenRouter can't be asked, every offered model is listed.
 func (s *Service) modelsFor(ctx context.Context, userID int64, key string) []string {
 	s.mu.Lock()
 	c, ok := s.models[userID]
@@ -154,10 +154,21 @@ func (s *Service) modelsFor(ctx context.Context, userID int64, key string) []str
 	}
 	list, err := s.keys.CheckKey(ctx, key)
 	if err != nil || len(list) == 0 {
-		return decode.Fallback
+		return decode.ModelIDs()
 	}
 	s.remember(userID, list)
 	return list
+}
+
+// offered turns model IDs into the models shown in Settings.
+func offered(ids []string) []decode.Model {
+	out := []decode.Model{}
+	for _, m := range decode.Models {
+		if slices.Contains(ids, m.ID) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func (s *Service) remember(userID int64, list []string) {
@@ -169,7 +180,7 @@ func (s *Service) remember(userID int64, list []string) {
 // allowed lists the models a reader may choose: those their key can use, or only the default
 // while they have no key that opens.
 func (s *Service) allowed(ctx context.Context, userID int64, next row) []string {
-	if len(next.openaiKey) == 0 {
+	if len(next.apiKey) == 0 {
 		return []string{decode.DefaultModel}
 	}
 	key, err := s.key(userID, &next)
@@ -214,21 +225,21 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		key := strings.TrimSpace(*in.Key)
-		if len(key) < 20 || len(key) > 400 || strings.ContainsAny(key, " \t\r\n") {
-			httpx.Error(w, http.StatusBadRequest, "openai_key_invalid", "That doesn't look like an OpenAI key. It starts with “sk-”.")
+		if !strings.HasPrefix(key, "sk-or-") || len(key) < 20 || len(key) > 400 || strings.ContainsAny(key, " \t\r\n") {
+			httpx.Error(w, http.StatusBadRequest, "reader_key_invalid", "That doesn't look like an OpenRouter key. It starts with “sk-or-”.")
 			return
 		}
 		models, err := s.keys.CheckKey(r.Context(), key)
 		switch {
 		case errors.Is(err, decode.ErrKeyInvalid):
-			httpx.Error(w, http.StatusBadRequest, "openai_key_invalid", "OpenAI didn't accept that key. Check it and try again.")
+			httpx.Error(w, http.StatusBadRequest, "reader_key_invalid", "OpenRouter didn't accept that key. Check it and try again.")
 			return
 		case err != nil:
 			log.Printf("settings: checking a key: %v", err)
-			httpx.Error(w, http.StatusBadGateway, "openai_unreachable", "Couldn't reach OpenAI to check the key. Try again in a moment.")
+			httpx.Error(w, http.StatusBadGateway, "reader_unreachable", "Couldn't reach OpenRouter to check the key. Try again in a moment.")
 			return
 		case len(models) == 0:
-			httpx.Error(w, http.StatusBadRequest, "openai_no_models", "That key can't use any of the models Penqalam reads pages with.")
+			httpx.Error(w, http.StatusBadRequest, "reader_no_models", "That key can't use any of the models Penqalam reads pages with.")
 			return
 		}
 		sealed, err := s.box.Seal([]byte(key), keyContext(u.ID))
@@ -236,14 +247,14 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request) {
 			httpx.Internal(w, "settings: seal", err)
 			return
 		}
-		next.openaiKey = sealed
-		next.openaiKeyHint = key[len(key)-4:]
+		next.apiKey = sealed
+		next.keyHint = key[len(key)-4:]
 		s.remember(u.ID, models)
-		if !slices.Contains(models, next.openaiModel) {
-			next.openaiModel = models[0]
+		if !slices.Contains(models, next.model) {
+			next.model = models[0]
 		}
 		if in.Decoder == nil {
-			next.decoder = "openai" // a new key means they want it used
+			next.decoder = "openrouter" // a new key means they want it used
 		}
 	}
 	if in.Model != nil {
@@ -251,7 +262,7 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, http.StatusBadRequest, "bad_model", "Choose one of the listed models.")
 			return
 		}
-		next.openaiModel = *in.Model
+		next.model = *in.Model
 	}
 	if in.Decoder != nil {
 		d := *in.Decoder
@@ -259,8 +270,8 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, http.StatusBadRequest, "bad_decoder", "Choose how pages are read.")
 			return
 		}
-		if d == "openai" && len(next.openaiKey) == 0 {
-			httpx.Error(w, http.StatusBadRequest, "no_openai_key", "Add your OpenAI key first.")
+		if d == "openrouter" && len(next.apiKey) == 0 {
+			httpx.Error(w, http.StatusBadRequest, "no_reader_key", "Add your OpenRouter key first.")
 			return
 		}
 		next.decoder = d
@@ -281,8 +292,8 @@ func (s *Service) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := row.orDefault()
-	next.openaiKey = nil
-	next.openaiKeyHint = ""
+	next.apiKey = nil
+	next.keyHint = ""
 	next.decoder = Device
 	next.updatedAt = s.now().Unix()
 	if err := s.store.put(r.Context(), u.ID, next); err != nil {
@@ -327,19 +338,19 @@ func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := s.key(u.ID, row)
 	if errors.Is(err, secret.ErrOpen) {
-		httpx.Error(w, http.StatusConflict, "openai_key_lost", "Your saved OpenAI key can't be read any more. Enter it again in Settings.")
+		httpx.Error(w, http.StatusConflict, "reader_key_lost", "Your saved OpenRouter key can't be read any more. Enter it again in Settings.")
 		return
 	}
 	if key == "" {
-		httpx.Error(w, http.StatusConflict, "no_openai_key", "Add your OpenAI key in Settings to read pages with OpenAI.")
+		httpx.Error(w, http.StatusConflict, "no_reader_key", "Add your OpenRouter key in Settings to read pages with OpenRouter.")
 		return
 	}
-	dec := s.decoders["openai"]
+	dec := s.decoders["openrouter"]
 	if row.decoder != Device && s.decoders[row.decoder] != nil {
 		dec = s.decoders[row.decoder]
 	}
 	start := s.now()
-	page, err := dec.Decode(r.Context(), img, decode.Options{Key: key, Model: row.orDefault().openaiModel})
+	page, err := dec.Decode(r.Context(), img, decode.Options{Key: key, Model: row.orDefault().model})
 	took := time.Since(start).Round(100 * time.Millisecond)
 	if err != nil {
 		status, code, msg := explain(err)
@@ -355,16 +366,20 @@ func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
 func explain(err error) (int, string, string) {
 	switch {
 	case errors.Is(err, decode.ErrKeyInvalid):
-		return http.StatusBadGateway, "openai_key_invalid", "OpenAI refused your key."
+		return http.StatusBadGateway, "reader_key_invalid", "OpenRouter refused your key."
+	case errors.Is(err, decode.ErrCredit):
+		return http.StatusBadGateway, "reader_credit", "Your OpenRouter account is out of credit."
 	case errors.Is(err, decode.ErrQuota):
-		return http.StatusBadGateway, "openai_quota", "Your OpenAI account is out of credit or busy."
+		return http.StatusBadGateway, "reader_quota", "OpenRouter is busy or limiting requests."
 	case errors.Is(err, decode.ErrModel):
-		return http.StatusBadGateway, "openai_model", "Your OpenAI key can't use the chosen model."
+		return http.StatusBadGateway, "reader_model", "Your OpenRouter key can't use the chosen model."
+	case errors.Is(err, decode.ErrNoProvider):
+		return http.StatusBadGateway, "reader_no_provider", "No provider can read the page with this model without keeping it."
 	case errors.Is(err, decode.ErrFiltered):
-		return http.StatusBadGateway, "openai_content_filter", "OpenAI's safety filter stopped on some of this page's text."
+		return http.StatusBadGateway, "reader_content_filter", "The model's safety filter stopped on some of this page's text."
 	case errors.Is(err, decode.ErrTimeout), errors.Is(err, context.DeadlineExceeded):
-		return http.StatusGatewayTimeout, "decode_timeout", "OpenAI didn't answer in time."
+		return http.StatusGatewayTimeout, "decode_timeout", "The model didn't answer in time."
 	default:
-		return http.StatusBadGateway, "decode_failed", "OpenAI couldn't read the page."
+		return http.StatusBadGateway, "decode_failed", "The model couldn't read the page."
 	}
 }

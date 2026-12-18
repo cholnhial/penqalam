@@ -1,5 +1,5 @@
 // On the phone, with Tesseract: free and private, but plain text. Also the fallback when the
-// reader has no OpenAI key or OpenAI fails.
+// reader has no OpenRouter key or OpenRouter fails.
 import { centre, direction, ocrImage, rotate } from '../image'
 import { confidence, ocrReady, readPage, type Progress } from '../ocr'
 import { tidy } from '../layout'

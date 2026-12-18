@@ -12,7 +12,7 @@
   import Sun from '@lucide/svelte/icons/sun'
   import { toast } from 'svelte-sonner'
   import { ApiError, errorMessage } from '$lib/api'
-  import { getDecoding, removeOpenAIKey, saveDecoding, type Decoding } from '$lib/decoding'
+  import { getDecoding, modelName, removeKey, saveDecoding, type Decoding } from '$lib/decoding'
   import { Input } from '$lib/components/ui/input'
   import { Label } from '$lib/components/ui/label'
   import { session, signOut } from '$lib/session.svelte'
@@ -41,13 +41,20 @@
     )
   })
 
-  // Every model the key can use to read a page is offered; only a few get a note.
-  const modelNotes: Record<string, string> = { 'gpt-5.4-mini': 'faster, costs less' }
-  const modelNote = (m: string) =>
-    m === decoding?.defaultModel ? 'recommended' : !decoding?.models.includes(m) ? 'not on your key' : modelNotes[m]
+  // The benchmarked models the key can use, each with a short note.
+  const modelNote = (id: string) =>
+    id === decoding?.defaultModel
+      ? 'recommended'
+      : !decoding?.models.some((m) => m.id === id)
+        ? 'not on your key'
+        : decoding.models.find((m) => m.id === id)?.note
   // The chosen model stays listed even if the key can no longer use it, so the select tells the truth.
   const modelOptions = $derived(
-    decoding && !decoding.models.includes(decoding.openai.model) ? [decoding.openai.model, ...decoding.models] : (decoding?.models ?? []),
+    !decoding
+      ? []
+      : decoding.models.some((m) => m.id === decoding!.reader.model)
+        ? decoding.models.map((m) => m.id)
+        : [decoding.reader.model, ...decoding.models.map((m) => m.id)],
   )
 
   async function change(what: typeof busy, fn: () => Promise<Decoding>, done?: string) {
@@ -68,8 +75,8 @@
   async function saveKey(e: SubmitEvent) {
     e.preventDefault()
     keyError = ''
-    if (!key.trim()) return (keyError = 'Paste your OpenAI API key.')
-    if (await change('key', () => saveDecoding({ key: key.trim() }), 'Key saved. Pages are now read by OpenAI.')) key = ''
+    if (!key.trim()) return (keyError = 'Paste your OpenRouter API key.')
+    if (await change('key', () => saveDecoding({ key: key.trim() }), 'Key saved. Pages are now read through OpenRouter.')) key = ''
   }
 
   async function logout() {
@@ -113,8 +120,8 @@
     <div class="mt-3 h-40 animate-pulse rounded-xl border bg-card"></div>
   {:else}
     <div role="radiogroup" aria-label="How pages are read" class="mt-3 grid gap-2">
-      {#each [{ value: 'openai' as const, icon: Sparkles, label: 'OpenAI, with your key', recommended: true, note: 'The most accurate: reads the whole page and keeps italics, quotations and the layout. Uses your OpenAI credit.' }, { value: 'device' as const, icon: Smartphone, label: 'On your phone', recommended: false, note: 'Free and private: the photo never leaves your phone. Plain text, and less accurate. Also used when OpenAI can’t read a page.' }] as o (o.value)}
-        {@const disabled = o.value === 'openai' && !decoding.openai.hasKey}
+      {#each [{ value: 'openrouter' as const, icon: Sparkles, label: 'OpenRouter, with your key', recommended: true, note: 'The most accurate: an AI model reads the whole page and keeps italics, quotations and the layout. Uses your OpenRouter credit.' }, { value: 'device' as const, icon: Smartphone, label: 'On your phone', recommended: false, note: 'Free and private: the photo never leaves your phone. Plain text, and less accurate. Also used when OpenRouter can’t read a page.' }] as o (o.value)}
+        {@const disabled = o.value === 'openrouter' && !decoding.reader.hasKey}
         <button
           type="button"
           role="radio"
@@ -122,7 +129,7 @@
           aria-disabled={disabled || undefined}
           class="flex items-start gap-3 rounded-xl border bg-card p-4 text-left transition-colors aria-checked:border-primary aria-checked:ring-1 aria-checked:ring-primary aria-disabled:opacity-60"
           onclick={() => {
-            if (disabled) return document.getElementById('openai-key')?.focus()
+            if (disabled) return document.getElementById('reader-key')?.focus()
             if (decoding?.decoder !== o.value && !busy) change('choice', () => saveDecoding({ decoder: o.value }))
           }}
         >
@@ -139,60 +146,60 @@
     </div>
 
     <div class="mt-4 rounded-xl border bg-card p-4">
-      <div class="flex items-center gap-2 font-semibold"><KeyRound class="size-4 text-primary" /> OpenAI key</div>
-      {#if decoding.openai.hasKey}
+      <div class="flex items-center gap-2 font-semibold"><KeyRound class="size-4 text-primary" /> OpenRouter key</div>
+      {#if decoding.reader.hasKey}
         <div class="mt-3 flex items-center justify-between gap-3">
-          <span class="font-mono text-sm" data-testid="key-hint">Key ending …{decoding.openai.hint}</span>
-          <Button variant="outline" class="h-10" disabled={!!busy} onclick={() => change('remove', removeOpenAIKey, 'Key removed. Pages are read on your phone.')}>
+          <span class="font-mono text-sm" data-testid="key-hint">Key ending …{decoding.reader.hint}</span>
+          <Button variant="outline" class="h-10" disabled={!!busy} onclick={() => change('remove', removeKey, 'Key removed. Pages are read on your phone.')}>
             {busy === 'remove' ? 'Removing…' : 'Remove'}
           </Button>
         </div>
         {#if decoding.models.length}
-          <div class="mt-4 grid gap-2">
-            <Label for="openai-model">Model</Label>
+          <div class="mt-4 grid min-w-0 grid-cols-1 gap-2">
+            <Label for="reader-model">Model</Label>
             <select
-              id="openai-model"
-              class="h-11 rounded-md border bg-background px-3 text-base"
-              value={decoding.openai.model}
+              id="reader-model"
+              class="h-11 w-full min-w-0 truncate rounded-md border bg-background px-3 text-base"
+              value={decoding.reader.model}
               disabled={!!busy}
               onchange={(e) => change('model', () => saveDecoding({ model: (e.currentTarget as HTMLSelectElement).value }))}
             >
               {#each modelOptions as m (m)}
-                <option value={m}>{m}{modelNote(m) ? ` (${modelNote(m)})` : ''}</option>
+                <option value={m}>{modelName(decoding, m)}{modelNote(m) ? ` (${modelNote(m)})` : ''}</option>
               {/each}
             </select>
-            <p class="text-sm text-muted-foreground">Other models may read differently or cost more on your key.</p>
+            <p class="text-sm text-muted-foreground">Each was tested on real book pages. If one can’t read a page, another may.</p>
           </div>
         {/if}
       {:else}
-        {#if decoding.openai.keyLost}
+        {#if decoding.reader.keyLost}
           <p class="mt-2 text-sm text-destructive">Your saved key can’t be read any more. Enter it again.</p>
         {/if}
         <p class="mt-2 text-sm text-muted-foreground">
-          Create one at platform.openai.com under API keys. Penqalam checks it with OpenAI, then keeps it encrypted; only its last 4 characters are ever shown.
+          Create one at openrouter.ai/keys and add credit there. Penqalam checks it with OpenRouter, then keeps it encrypted; only its last 4 characters are ever shown.
         </p>
         <form class="mt-3 flex gap-2" onsubmit={saveKey}>
           <Input
-            id="openai-key"
+            id="reader-key"
             type="password"
             autocomplete="off"
             spellcheck={false}
-            placeholder="sk-…"
-            aria-label="OpenAI API key"
+            placeholder="sk-or-…"
+            aria-label="OpenRouter API key"
             aria-invalid={!!keyError || undefined}
-            aria-describedby={keyError ? 'openai-key-error' : undefined}
+            aria-describedby={keyError ? 'reader-key-error' : undefined}
             class="h-11 min-w-0 flex-1 font-mono text-base"
             bind:value={key}
           />
           <Button type="submit" class="h-11 px-4" disabled={busy === 'key'}>{busy === 'key' ? 'Checking…' : 'Save'}</Button>
         </form>
-        {#if keyError}<p id="openai-key-error" class="mt-2 text-sm text-destructive" role="alert">{keyError}</p>{/if}
+        {#if keyError}<p id="reader-key-error" class="mt-2 text-sm text-destructive" role="alert">{keyError}</p>{/if}
       {/if}
     </div>
 
     <p class="mt-3 flex items-start gap-2 text-sm text-muted-foreground">
       <ShieldCheck class="mt-0.5 size-4 shrink-0" />
-      <span>With OpenAI on, pages you capture are sent to OpenAI to be read, using your key and your OpenAI credit. Penqalam doesn’t keep the photos.</span>
+      <span>With OpenRouter on, pages you capture are sent through OpenRouter to the model’s provider to be read, using your key and credit. Only providers that don’t keep pages or train on them are used, and Penqalam doesn’t keep the photos.</span>
     </p>
   {/if}
 </section>

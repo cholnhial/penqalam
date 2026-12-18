@@ -1,7 +1,7 @@
 // Getting a photo ready: decode it (honouring EXIF rotation) at a size that reads well, and tell
 // which way up it is. The photo is used as taken: no cropping, painting out or light-levelling
 // (that cut text off real pages, Stage 3a.4). Also the grey copy Tesseract reads, in which
-// highlighter colours turn to white, and the JPEG sent to OpenAI.
+// highlighter colours turn to white, and the JPEG sent to be read by a model.
 import { textDirection, thumbnail, type Img } from './orient'
 import { evenLight } from './light'
 

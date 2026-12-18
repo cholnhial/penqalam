@@ -14,7 +14,7 @@ export type PageDoc = {
   pageNumber?: string
   /** How far the photo had to turn clockwise to be upright, when the decoder says. */
   rotation?: Turn
-  /** Which decoder read it: 'openai' or 'tesseract'. */
+  /** Which decoder read it: 'openrouter' or 'tesseract' ('openai' before Stage 3d). */
   engine: string
   model?: string
   /** Tesseract's confidence, 0–100. */

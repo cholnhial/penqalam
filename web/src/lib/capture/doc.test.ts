@@ -3,7 +3,7 @@ import { docText, docTokens, findPhrase, ocrDoc, rangeText, type PageDoc } from 
 import type { Word } from './types'
 
 const page: PageDoc = {
-  engine: 'openai',
+  engine: 'openrouter',
   runningHead: 'Taste Buds of the Righteous Mind',
   pageNumber: '135',
   blocks: [

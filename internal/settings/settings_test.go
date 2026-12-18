@@ -23,41 +23,44 @@ import (
 )
 
 const (
-	goodKey  = "sk-test-good-0123456789abcdWXYZ"
-	poorKey  = "sk-test-poor-0123456789abcdPOOR" // valid, but has no offered model
-	otherKey = "sk-test-othr-0123456789abcdOTHR"
+	goodKey  = "sk-or-test-good-0123456789abcdWXYZ"
+	poorKey  = "sk-or-test-poor-0123456789abcdPOOR" // valid, but can't use any offered model
+	otherKey = "sk-or-test-othr-0123456789abcdOTHR"
 )
 
-// fakeOpenAI answers /v1/models and /v1/responses like OpenAI does.
-type fakeOpenAI struct {
+// fakeRouter answers /api/v1/key, /api/v1/models/user and /api/v1/chat/completions like
+// OpenRouter does.
+type fakeRouter struct {
 	mu       sync.Mutex
-	status   int    // when set, /v1/responses fails with it
-	filtered bool   // when set, /v1/responses is cut short by OpenAI's content filter
-	code     string // error code sent with status
+	status   int    // when set, chat completions fail with it and errBody
+	errBody  string // the error JSON sent with status
+	filtered bool   // when set, the answer is cut short by the model's content filter
 	delay    time.Duration
-	requests []map[string]any // /v1/responses bodies
+	requests []map[string]any // chat completion bodies
 	auths    []string
 }
 
-func (f *fakeOpenAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (f *fakeRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	status, code, delay, filtered := f.status, f.code, f.delay, f.filtered
+	status, errBody, delay, filtered := f.status, f.errBody, f.delay, f.filtered
 	f.auths = append(f.auths, r.Header.Get("Authorization"))
 	f.mu.Unlock()
 	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if key != goodKey && key != poorKey && key != otherKey {
 		w.WriteHeader(401)
-		io.WriteString(w, `{"error":{"code":"invalid_api_key","message":"Incorrect API key provided: `+key+`"}}`)
+		io.WriteString(w, `{"error":{"code":401,"message":"User not found for key `+key+`"}}`)
 		return
 	}
 	switch r.URL.Path {
-	case "/v1/models":
-		ids := `{"id":"gpt-5.4-mini"},{"id":"whisper-1"},{"id":"gpt-6.3-astra"},{"id":"gpt-image-1"},{"id":"gpt-5.5"},{"id":"gpt-5.5-2026-04-23"}`
+	case "/api/v1/key":
+		io.WriteString(w, `{"data":{"label":"sk-or-v1-abc...xyz","usage":0,"limit":null}}`)
+	case "/api/v1/models/user":
+		ids := `{"id":"openai/gpt-5.5"},{"id":"anthropic/claude-haiku-5.5"},{"id":"google/gemini-3.5-flash"},{"id":"anthropic/claude-sonnet-5.5"}`
 		if key == poorKey {
-			ids = `{"id":"whisper-1"}`
+			ids = `{"id":"openai/gpt-5.5"}`
 		}
-		io.WriteString(w, `{"object":"list","data":[`+ids+`]}`)
-	case "/v1/responses":
+		io.WriteString(w, `{"data":[`+ids+`]}`)
+	case "/api/v1/chat/completions":
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
@@ -72,28 +75,25 @@ func (f *fakeOpenAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if status != 0 {
 			w.WriteHeader(status)
-			io.WriteString(w, `{"error":{"code":"`+code+`"}}`)
+			io.WriteString(w, errBody)
 			return
 		}
-		if filtered {
-			// What OpenAI sends when its filter stops the answer: a partial, unparseable page.
-			io.WriteString(w, `{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[{"type":"message","content":[{"type":"output_text","text":"{\"running_head\":\"The Righteous"}]}]}`)
-			return
-		}
+		finish := "stop"
 		page := `{"running_head":"Taste Buds of the Righteous Mind","page_number":"135","rotation":90,"blocks":[` +
 			`{"kind":"paragraph","align":"left","indent":true,"runs":[{"text":"There's nothing tran-\nscendental about them.","italic":false,"bold":false,"small_caps":false,"sup":false},` +
 			`{"text":"9","italic":false,"bold":false,"small_caps":false,"sup":true}]}]}`
-		out, _ := json.Marshal(map[string]any{"status": "completed", "output": []any{
-			map[string]any{"type": "reasoning"},
-			map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": page}}},
-		}})
+		if filtered {
+			// What comes back when the model's filter stops the answer: a partial page.
+			finish, page = "content_filter", `{"running_head":"The Righteous`
+		}
+		out, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": finish, "message": map[string]any{"content": page}}}})
 		w.Write(out)
 	default:
 		w.WriteHeader(404)
 	}
 }
 
-func (f *fakeOpenAI) set(fn func(f *fakeOpenAI)) { f.mu.Lock(); fn(f); f.mu.Unlock() }
+func (f *fakeRouter) set(fn func(f *fakeRouter)) { f.mu.Lock(); fn(f); f.mu.Unlock() }
 
 type mailbox struct {
 	mu   sync.Mutex
@@ -111,10 +111,10 @@ type harness struct {
 	t      *testing.T
 	h      http.Handler
 	svc    *Service
-	ai     *fakeOpenAI
+	ai     *fakeRouter
 	box    *mailbox
 	logs   *bytes.Buffer
-	openai *decode.OpenAI
+	router *decode.OpenRouter
 }
 
 func newHarness(t *testing.T) *harness {
@@ -133,17 +133,17 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ai := &fakeOpenAI{}
+	ai := &fakeRouter{}
 	srv := httptest.NewServer(ai)
 	t.Cleanup(srv.Close)
 	sealer, err := secret.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	openai := decode.NewOpenAI(srv.URL)
+	router := decode.NewOpenRouter(srv.URL)
 	decoders := decode.Registry{}
-	decoders.Add(openai)
-	svc := New(d, sealer, decoders, openai, a)
+	decoders.Add(router)
+	svc := New(d, sealer, decoders, router, a)
 	mux := http.NewServeMux()
 	a.Routes(mux)
 	svc.Routes(mux)
@@ -151,7 +151,7 @@ func newHarness(t *testing.T) *harness {
 	logs := &bytes.Buffer{}
 	log.SetOutput(logs)
 	t.Cleanup(func() { log.SetOutput(io.Discard) })
-	return &harness{t: t, h: mux, svc: svc, ai: ai, box: mb, logs: logs, openai: openai}
+	return &harness{t: t, h: mux, svc: svc, ai: ai, box: mb, logs: logs, router: router}
 }
 
 type resp struct {
@@ -161,8 +161,8 @@ type resp struct {
 }
 
 func (r resp) errCode() string { s, _ := r.body["error"].(string); return s }
-func (r resp) openai() map[string]any {
-	o, _ := r.body["openai"].(map[string]any)
+func (r resp) reader() map[string]any {
+	o, _ := r.body["reader"].(map[string]any)
 	return o
 }
 
@@ -239,7 +239,7 @@ func TestSignedOut(t *testing.T) {
 	h := newHarness(t)
 	expect(t, h.do("GET", "/api/settings/decoding", nil, nil), 401, "unauthenticated")
 	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": goodKey}, nil), 401, "unauthenticated")
-	expect(t, h.do("DELETE", "/api/settings/openai-key", nil, nil), 401, "unauthenticated")
+	expect(t, h.do("DELETE", "/api/settings/key", nil, nil), 401, "unauthenticated")
 	expect(t, h.do("POST", "/api/decode", photo(jpeg), nil), 401, "unauthenticated")
 }
 
@@ -251,14 +251,14 @@ func TestDefaults(t *testing.T) {
 	if r.body["decoder"] != Device || r.body["defaultModel"] != decode.DefaultModel {
 		t.Fatalf("defaults: %v", r.body)
 	}
-	if o := r.openai(); o["hasKey"] != false || o["model"] != decode.DefaultModel {
-		t.Fatalf("openai defaults: %v", o)
+	if o := r.reader(); o["hasKey"] != false || o["model"] != decode.DefaultModel {
+		t.Fatalf("reader defaults: %v", o)
 	}
-	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 409, "no_openai_key")
-	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"decoder": "openai"}, c), 400, "no_openai_key")
+	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 409, "no_reader_key")
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"decoder": "openrouter"}, c), 400, "no_reader_key")
 	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"decoder": "carrier-pigeon"}, c), 400, "bad_decoder")
 	// Without a key only the default can be chosen.
-	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-6.3-astra"}, c), 400, "bad_model")
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "google/gemini-3.5-flash"}, c), 400, "bad_model")
 	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": decode.DefaultModel}, c), 200, "")
 }
 
@@ -266,90 +266,88 @@ func TestSaveKeyAndDecode(t *testing.T) {
 	h := newHarness(t)
 	c := h.signIn("a@example.com")
 
-	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": "sk-nope-0123456789abcdefgh"}, c), 400, "openai_key_invalid")
-	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": "short"}, c), 400, "openai_key_invalid")
-	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": poorKey}, c), 400, "openai_no_models")
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": "sk-or-nope-0123456789abcdefgh"}, c), 400, "reader_key_invalid")
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": "short"}, c), 400, "reader_key_invalid")
+	// An OpenAI key is refused before anything is sent.
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": "sk-proj-0123456789abcdefghijklmn"}, c), 400, "reader_key_invalid")
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": poorKey}, c), 400, "reader_no_models")
 
 	r := h.do("PUT", "/api/settings/decoding", map[string]string{"key": "  " + goodKey + "\n"}, c)
 	expect(t, r, 200, "")
-	if r.body["decoder"] != "openai" {
-		t.Fatalf("saving a key should switch to openai: %v", r.body)
+	if r.body["decoder"] != "openrouter" {
+		t.Fatalf("saving a key should switch to openrouter: %v", r.body)
 	}
-	o := r.openai()
-	if o["hasKey"] != true || o["hint"] != "WXYZ" || o["model"] != "gpt-5.5" {
+	o := r.reader()
+	if o["hasKey"] != true || o["hint"] != "WXYZ" || o["model"] != decode.DefaultModel {
 		t.Fatalf("after save: %v", o)
 	}
-	if m := r.body["models"].([]any); len(m) != 3 || m[0] != "gpt-5.5" || m[1] != "gpt-6.3-astra" || m[2] != "gpt-5.4-mini" {
+	// The offered models the key can use, in Settings order, with names and notes.
+	m := r.body["models"].([]any)
+	ids := []string{}
+	for _, x := range m {
+		ids = append(ids, x.(map[string]any)["id"].(string))
+	}
+	if strings.Join(ids, ",") != "anthropic/claude-sonnet-5.5,google/gemini-3.5-flash,anthropic/claude-haiku-5.5" ||
+		m[1].(map[string]any)["name"] != "Gemini 3.5 Flash" || m[1].(map[string]any)["note"] != "fast, low cost" {
 		t.Fatalf("models: %v", m)
 	}
 	h.noSecrets("PUT", r.raw.Body.String())
 
 	// The key is sealed at rest.
 	var sealed []byte
-	if err := h.svc.store.db.QueryRow(`SELECT openai_key FROM user_settings`).Scan(&sealed); err != nil {
+	if err := h.svc.store.db.QueryRow(`SELECT api_key FROM user_settings`).Scan(&sealed); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(sealed, []byte(goodKey)) || len(sealed) == 0 {
 		t.Fatal("key stored in the clear")
 	}
 
-	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-9"}, c), 400, "bad_model")
-	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-image-1"}, c), 400, "bad_model")
-	// Any page-reading model the key can use may be chosen, not only a fixed few.
-	r = h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-6.3-astra"}, c)
+	// Only offered models the key can use may be chosen.
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "openai/gpt-5.5"}, c), 400, "bad_model")
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "google/gemini-4-hydrogen"}, c), 400, "bad_model")
+	r = h.do("PUT", "/api/settings/decoding", map[string]string{"model": "google/gemini-3.5-flash"}, c)
 	expect(t, r, 200, "")
-	if r.openai()["model"] != "gpt-6.3-astra" {
-		t.Fatalf("model: %v", r.body)
-	}
-	r = h.do("POST", "/api/decode", photo(jpeg), c)
-	expect(t, r, 200, "")
-	h.ai.mu.Lock()
-	sent := h.ai.requests[len(h.ai.requests)-1]
-	h.ai.mu.Unlock()
-	if r.body["model"] != "gpt-6.3-astra" || sent["model"] != "gpt-6.3-astra" || sent["reasoning"] == nil {
-		t.Fatalf("astra: page model %v, sent %v, reasoning %v", r.body["model"], sent["model"], sent["reasoning"])
-	}
-	r = h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-5.4-mini"}, c)
-	expect(t, r, 200, "")
-	if r.openai()["model"] != "gpt-5.4-mini" {
+	if r.reader()["model"] != "google/gemini-3.5-flash" {
 		t.Fatalf("model: %v", r.body)
 	}
 
 	r = h.do("POST", "/api/decode", photo(jpeg), c)
 	expect(t, r, 200, "")
-	if r.body["engine"] != "openai" || r.body["model"] != "gpt-5.4-mini" || r.body["runningHead"] != "Taste Buds of the Righteous Mind" ||
+	if r.body["engine"] != "openrouter" || r.body["model"] != "google/gemini-3.5-flash" || r.body["runningHead"] != "Taste Buds of the Righteous Mind" ||
 		r.body["pageNumber"] != "135" || r.body["rotation"] != float64(90) {
 		t.Fatalf("page: %v", r.body)
 	}
 	blocks := r.body["blocks"].([]any)
 	runs := blocks[0].(map[string]any)["runs"].([]any)
-	if runs[0].(map[string]any)["text"] != "There's nothing transcendental about them." || runs[1].(map[string]any)["sup"] != true {
+	if runs[0].(map[string]any)["text"] != "There’s nothing transcendental about them." || runs[1].(map[string]any)["sup"] != true {
 		t.Fatalf("runs: %v", runs)
 	}
 
-	// What reached OpenAI: the stored key, the chosen model, the photo, strict schema, not stored.
+	// What reached OpenRouter: the stored key, the chosen model, the photo, strict schema, and
+	// only providers that don't keep or train on the page.
 	h.ai.mu.Lock()
 	req := h.ai.requests[len(h.ai.requests)-1]
 	auth := h.ai.auths[len(h.ai.auths)-1]
 	h.ai.mu.Unlock()
-	if auth != "Bearer "+goodKey || req["model"] != "gpt-5.4-mini" || req["store"] != false {
-		t.Fatalf("request: model %v store %v", req["model"], req["store"])
+	provider, _ := req["provider"].(map[string]any)
+	if auth != "Bearer "+goodKey || req["model"] != "google/gemini-3.5-flash" || provider["data_collection"] != "deny" || provider["require_parameters"] != true {
+		t.Fatalf("request: model %v provider %v", req["model"], provider)
 	}
-	format := req["text"].(map[string]any)["format"].(map[string]any)
-	if format["type"] != "json_schema" || format["strict"] != true {
-		t.Fatalf("format: %v", format)
+	rf := req["response_format"].(map[string]any)
+	if rf["type"] != "json_schema" || rf["json_schema"].(map[string]any)["strict"] != true {
+		t.Fatalf("response_format: %v", rf)
 	}
-	content := req["input"].([]any)[0].(map[string]any)["content"].([]any)
-	img := content[1].(map[string]any)
-	if img["detail"] != "high" || img["image_url"] != "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(jpeg) {
-		t.Fatal("image not sent as a high-detail data URL")
+	msgs := req["messages"].([]any)
+	img := msgs[1].(map[string]any)["content"].([]any)[1].(map[string]any)["image_url"].(map[string]any)
+	if img["url"] != "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(jpeg) {
+		t.Fatal("image not sent as a data URL")
 	}
-	if !strings.Contains(req["instructions"].(string), "Transcribe") {
+	if !strings.Contains(msgs[0].(map[string]any)["content"].(string), "Transcribe") {
 		t.Fatal("prompt missing")
 	}
 	h.noSecrets("decode logs")
-	if !strings.Contains(h.logs.String(), "decode: user") {
-		t.Fatal("decode not logged at all")
+	if !strings.Contains(h.logs.String(), "decode: user 1, openrouter google/gemini-3.5-flash") {
+		t.Fatalf("decode not logged: %s", h.logs.String())
 	}
 
 	// The GET never returns the key.
@@ -358,15 +356,15 @@ func TestSaveKeyAndDecode(t *testing.T) {
 
 	// Back to the phone keeps the key; removing it forgets it.
 	r = h.do("PUT", "/api/settings/decoding", map[string]string{"decoder": Device}, c)
-	if r.body["decoder"] != Device || r.openai()["hasKey"] != true {
+	if r.body["decoder"] != Device || r.reader()["hasKey"] != true {
 		t.Fatalf("device: %v", r.body)
 	}
-	r = h.do("DELETE", "/api/settings/openai-key", nil, c)
+	r = h.do("DELETE", "/api/settings/key", nil, c)
 	expect(t, r, 200, "")
-	if r.body["decoder"] != Device || r.openai()["hasKey"] != false || r.openai()["hint"] != nil {
+	if r.body["decoder"] != Device || r.reader()["hasKey"] != false || r.reader()["hint"] != nil {
 		t.Fatalf("after delete: %v", r.body)
 	}
-	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 409, "no_openai_key")
+	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 409, "no_reader_key")
 }
 
 func TestKeysAreKeptApart(t *testing.T) {
@@ -374,7 +372,7 @@ func TestKeysAreKeptApart(t *testing.T) {
 	a := h.signIn("a@example.com")
 	b := h.signIn("b@example.com")
 	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": goodKey}, a), 200, "")
-	expect(t, h.do("POST", "/api/decode", photo(jpeg), b), 409, "no_openai_key")
+	expect(t, h.do("POST", "/api/decode", photo(jpeg), b), 409, "no_reader_key")
 	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": otherKey}, b), 200, "")
 	expect(t, h.do("POST", "/api/decode", photo(jpeg), b), 200, "")
 	if got := h.ai.auths[len(h.ai.auths)-1]; got != "Bearer "+otherKey {
@@ -382,12 +380,12 @@ func TestKeysAreKeptApart(t *testing.T) {
 	}
 
 	// A's sealed key copied onto B's row doesn't open: it's bound to the reader.
-	if _, err := h.svc.store.db.Exec(`UPDATE user_settings SET openai_key = (SELECT openai_key FROM user_settings WHERE user_id = 1) WHERE user_id = 2`); err != nil {
+	if _, err := h.svc.store.db.Exec(`UPDATE user_settings SET api_key = (SELECT api_key FROM user_settings WHERE user_id = 1) WHERE user_id = 2`); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, h.do("POST", "/api/decode", photo(jpeg), b), 409, "openai_key_lost")
+	expect(t, h.do("POST", "/api/decode", photo(jpeg), b), 409, "reader_key_lost")
 	r := h.do("GET", "/api/settings/decoding", nil, b)
-	if r.openai()["keyLost"] != true || r.openai()["hasKey"] != false || r.body["decoder"] != Device {
+	if r.reader()["keyLost"] != true || r.reader()["hasKey"] != false || r.body["decoder"] != Device {
 		t.Fatalf("lost key: %v", r.body)
 	}
 }
@@ -402,24 +400,27 @@ func TestDecodeErrors(t *testing.T) {
 
 	for _, tc := range []struct {
 		status int
-		code   string
+		body   string
 		want   int
 		err    string
 	}{
-		{401, "invalid_api_key", 502, "openai_key_invalid"},
-		{429, "insufficient_quota", 502, "openai_quota"},
-		{404, "model_not_found", 502, "openai_model"},
-		{500, "server_error", 502, "decode_failed"},
+		{401, `{"error":{"code":401,"message":"User not found."}}`, 502, "reader_key_invalid"},
+		{402, `{"error":{"code":402,"message":"Insufficient credits"}}`, 502, "reader_credit"},
+		{403, `{"error":{"code":403,"message":"flagged","metadata":{"reasons":["violence"]}}}`, 502, "reader_content_filter"},
+		{429, `{"error":{"code":429,"message":"Rate limited"}}`, 502, "reader_quota"},
+		{400, `{"error":{"code":400,"message":"x/y is not a valid model ID"}}`, 502, "reader_model"},
+		{503, `{"error":{"code":503,"message":"No available provider"}}`, 502, "reader_no_provider"},
+		{500, `{"error":{"code":500,"message":"Internal"}}`, 502, "decode_failed"},
 	} {
-		h.ai.set(func(f *fakeOpenAI) { f.status, f.code = tc.status, tc.code })
+		h.ai.set(func(f *fakeRouter) { f.status, f.errBody = tc.status, tc.body })
 		expect(t, h.do("POST", "/api/decode", photo(jpeg), c), tc.want, tc.err)
 	}
-	// OpenAI's safety filter stopping on a page's text is told apart from other failures.
-	h.ai.set(func(f *fakeOpenAI) { f.status = 0; f.filtered = true })
-	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 502, "openai_content_filter")
-	h.ai.set(func(f *fakeOpenAI) { f.filtered = false })
-	h.ai.set(func(f *fakeOpenAI) { f.status = 0; f.delay = time.Second })
-	h.openai.Timeout = 50 * time.Millisecond
+	// A model's safety filter stopping on a page's text is told apart from other failures.
+	h.ai.set(func(f *fakeRouter) { f.status = 0; f.filtered = true })
+	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 502, "reader_content_filter")
+	h.ai.set(func(f *fakeRouter) { f.filtered = false })
+	h.ai.set(func(f *fakeRouter) { f.status = 0; f.delay = time.Second })
+	h.router.Timeout = 50 * time.Millisecond
 	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 504, "decode_timeout")
 	h.noSecrets("error logs")
 }
@@ -446,5 +447,5 @@ func TestDecodeLimits(t *testing.T) {
 	if limited < 4 {
 		t.Fatalf("only %d of 25 limited", limited)
 	}
-	expect(t, h.do("POST", "/api/decode", photo(jpeg), other), 409, "no_openai_key")
+	expect(t, h.do("POST", "/api/decode", photo(jpeg), other), 409, "no_reader_key")
 }

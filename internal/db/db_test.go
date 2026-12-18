@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -63,5 +64,47 @@ func TestCascadeDeletes(t *testing.T) {
 	d.QueryRow(`SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM email_tokens)`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("%d rows left after deleting the user", n)
+	}
+}
+
+// Stage 3d: OpenAI keys can't call OpenRouter, so they're cleared and those readers go back to
+// the phone; readers already on the phone keep it.
+func TestMigrationClearsOpenAIKeys(t *testing.T) {
+	ctx := context.Background()
+	d, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, f := range []string{"0001_auth.sql", "0002_books.sql", "0003_settings.sql", "0004_highlights.sql"} {
+		body, _ := migrationFS.ReadFile("migrations/" + f)
+		if _, err := d.Exec(string(body)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	if _, err := d.Exec(`PRAGMA user_version = 4;
+		INSERT INTO users (id, email, password_hash, created_at) VALUES (1, 'a@example.com', 'x', 1), (2, 'b@example.com', 'x', 1);
+		INSERT INTO user_settings (user_id, decoder, openai_model, openai_key, openai_key_hint, updated_at)
+			VALUES (1, 'openai', 'gpt-5.5', x'0102', 'WXYZ', 1), (2, 'device', '', NULL, '', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.Query(`SELECT user_id, decoder, model, api_key IS NULL, api_key_hint FROM user_settings ORDER BY user_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var decoder, model, hint string
+		var noKey bool
+		if err := rows.Scan(&id, &decoder, &model, &noKey, &hint); err != nil {
+			t.Fatal(err)
+		}
+		if decoder != "device" || model != "" || !noKey || hint != "" {
+			t.Fatalf("user %d: decoder %q model %q key cleared %v hint %q", id, decoder, model, noKey, hint)
+		}
 	}
 }

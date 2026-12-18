@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Capture: pick the book, photograph a page; it's read as taken (by OpenAI with the reader's
-  // own key, or on the phone) and shown as text to highlight like an e-reader. Each highlight
+  // Capture: pick the book, photograph a page; it's read as taken (by an AI model through
+  // OpenRouter with the reader's own key, or on the phone) and shown as text to highlight like an e-reader. Each highlight
   // is saved to the book as it's made, with the page number. The page itself stays on this
   // device, open until the next photo, so the reader can come back and highlight more.
   import { onMount } from 'svelte'
@@ -26,7 +26,7 @@
   import PageText from '$lib/components/PageText.svelte'
   import PageSearch from '$lib/components/PageSearch.svelte'
   import { byline, getBook, listBooks, type Book } from '$lib/books'
-  import { getDecoding, type Decoding } from '$lib/decoding'
+  import { getDecoding, modelName, type Decoding } from '$lib/decoding'
   import { addHighlight, deleteHighlight, updateHighlight } from '$lib/highlights'
   import { decode, rotate } from '$lib/capture/image'
   import { docTokens, rangeText, type Turn } from '$lib/capture/doc'
@@ -79,7 +79,7 @@
       () => (decoding = null),
     )
   })
-  const usesOpenAI = $derived(decoding?.decoder === 'openai' && decoding.openai.hasKey)
+  const usesModel = $derived(decoding?.decoder === 'openrouter' && decoding.reader.hasKey)
 
   // --- the open page ---
   const open = $derived<OpenPage | null>(current.page && current.page.bookId === bookId ? current.page : null)
@@ -125,14 +125,14 @@
     }
   }
 
-  /** Turns the page a quarter turn clockwise. The phone reads it again; OpenAI's reading
+  /** Turns the page a quarter turn clockwise. The phone reads it again; a model's reading
    * doesn't depend on which way up the photo is, so only the photo turns. */
   async function rotateQuarter() {
     const page = open
     if (!page) return
     const turned = ((page.stats.turned + 90) % 360) as Turn
     const upright = rotate(await decode(page.photo), 90)
-    if (page.doc.engine === 'openai') {
+    if (page.doc.engine === 'openrouter' || page.doc.engine === 'openai') {
       page.photo = await jpeg(upright)
       page.stats.turned = turned
       persist()
@@ -339,7 +339,12 @@
   const statsLine = $derived.by(() => {
     if (!open) return ''
     const { doc, stats } = open
-    const reader = doc.engine === 'openai' ? `Read by OpenAI${doc.model ? ` (${doc.model})` : ''}` : 'Read on your phone (Tesseract 7)'
+    const reader =
+      doc.engine === 'openrouter'
+        ? `Read by ${modelName(decoding, doc.model) || 'an AI model'} via OpenRouter`
+        : doc.engine === 'openai'
+          ? `Read by OpenAI${doc.model ? ` (${doc.model})` : ''}`
+          : 'Read on your phone (Tesseract 7)'
     return [
       `${reader} in ${secs(stats.ms)}${stats.firstRun ? ', first run' : ''}`,
       `${flat.length} words`,
@@ -411,10 +416,10 @@
     <Button href="/capture?pick" variant="ghost" class="h-10 shrink-0 px-3 text-sm">Change</Button>
   </div>
 
-  {#if decoding && !usesOpenAI}
+  {#if decoding && !usesModel}
     <p class="mt-3 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
       <Sparkles class="mt-0.5 size-4 shrink-0" />
-      <span>Pages are read on your phone. <a href="/settings#reading" class="underline">Use OpenAI</a> for the most accurate text.</span>
+      <span>Pages are read on your phone. <a href="/settings#reading" class="underline">Use OpenRouter</a> for the most accurate text.</span>
     </p>
   {/if}
 

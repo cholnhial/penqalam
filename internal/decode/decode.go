@@ -66,9 +66,12 @@ var (
 	ErrModel      = errors.New("the model isn't available to this key")
 	ErrTimeout    = errors.New("no answer in time")
 	ErrFailed     = errors.New("the page couldn't be read")
-	// ErrFiltered: OpenAI's safety filter stopped the answer on the page's text. Every model and
-	// prompt tried does the same on such a page (a quotation about burning, in Stage 3c.1).
-	ErrFiltered = errors.New("OpenAI's safety filter stopped on the page's text")
+	ErrCredit     = errors.New("out of credit")
+	// ErrNoProvider: no provider can serve the model without keeping the page.
+	ErrNoProvider = errors.New("no provider can read it without keeping the page")
+	// ErrFiltered: the model's safety filter stopped on the page's text. OpenAI's models do this
+	// on some book pages (a quotation about burning, p. 164 of The Righteous Mind; Stage 3c.1).
+	ErrFiltered = errors.New("the model's safety filter stopped on the page's text")
 )
 
 // Registry holds the decoders by name.
