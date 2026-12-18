@@ -43,6 +43,8 @@ type Service struct {
 	auth     *auth.Service
 	limits   *httpx.Limiter
 	now      func() time.Time
+	// community is the community reader; nil when off (no OPENROUTER_COMMUNITY_API_KEY).
+	community *Community
 
 	mu     sync.Mutex
 	models map[int64]cachedModels // per reader: models their key can use
@@ -60,6 +62,9 @@ func New(db *sql.DB, box *secret.Box, decoders decode.Registry, keys KeyChecker,
 	}
 }
 
+// UseCommunity turns the community reader on (c == nil leaves it off).
+func (s *Service) UseCommunity(c *Community) { s.community = c }
+
 func (s *Service) Routes(mux *http.ServeMux) {
 	user := s.auth.RequireUser
 	write := func(h http.HandlerFunc) http.HandlerFunc { return httpx.Guard(s.auth.Origin(), user(h)) }
@@ -73,7 +78,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/decode", photo(s.handleDecode))
 }
 
-// RunCleanup forgets idle rate-limit buckets until ctx ends.
+// RunCleanup forgets idle rate-limit buckets, and community counts of past days, until ctx ends.
 func (s *Service) RunCleanup(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -83,7 +88,16 @@ func (s *Service) RunCleanup(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 			s.limits.Prune(s.now().Add(-time.Hour))
+			s.prune(ctx)
 		}
+	}
+}
+
+// prune forgets community counts older than yesterday (UTC).
+func (s *Service) prune(ctx context.Context) {
+	before := s.now().UTC().Add(-24 * time.Hour).Format("2006-01-02")
+	if err := s.store.pruneCommunity(ctx, before); err != nil {
+		log.Printf("community: prune: %v", err)
 	}
 }
 
@@ -93,6 +107,8 @@ type view struct {
 	Reader  readerView     `json:"reader"`
 	Models  []decode.Model `json:"models"`
 	Default string         `json:"defaultModel"`
+	// Community: Penqalam's free reader, which reads before the reader's own key.
+	Community communityView `json:"community"`
 }
 
 type readerView struct {
@@ -119,25 +135,20 @@ func (s *Service) key(userID int64, row *row) (string, error) {
 }
 
 func (s *Service) view(ctx context.Context, userID int64, row *row) view {
-	v := view{Decoder: Device, Default: decode.DefaultModel, Reader: readerView{Model: decode.DefaultModel}, Models: []decode.Model{}}
-	if row == nil {
-		return v
-	}
-	v.Decoder = row.decoder
-	if row.model != "" {
-		v.Reader.Model = row.model
-	}
+	d := row.orDefault()
+	v := view{Decoder: d.decoder, Default: decode.DefaultModel, Reader: readerView{Model: d.model}, Models: []decode.Model{},
+		Community: s.communityView(ctx, userID)}
 	key, err := s.key(userID, row)
 	switch {
 	case errors.Is(err, secret.ErrOpen):
 		v.Reader.KeyLost = true
-		v.Decoder = Device
 	case key != "":
 		v.Reader.HasKey = true
 		v.Reader.Hint = row.keyHint
 		v.Models = offered(s.modelsFor(ctx, userID, key))
 	}
-	if !v.Reader.HasKey && v.Decoder != Device {
+	// With no community reader and no key of their own, only the phone can read.
+	if !v.Reader.HasKey && s.community == nil {
 		v.Decoder = Device
 	}
 	return v
@@ -270,7 +281,7 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, http.StatusBadRequest, "bad_decoder", "Choose how pages are read.")
 			return
 		}
-		if d == "openrouter" && len(next.apiKey) == 0 {
+		if d == "openrouter" && len(next.apiKey) == 0 && s.community == nil {
 			httpx.Error(w, http.StatusBadRequest, "no_reader_key", "Add your OpenRouter key first.")
 			return
 		}
@@ -294,7 +305,6 @@ func (s *Service) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 	next := row.orDefault()
 	next.apiKey = nil
 	next.keyHint = ""
-	next.decoder = Device
 	next.updatedAt = s.now().Unix()
 	if err := s.store.put(r.Context(), u.ID, next); err != nil {
 		httpx.Internal(w, "settings: put", err)
@@ -310,8 +320,10 @@ type decodeRequest struct {
 	Image string `json:"image"` // base64 JPEG
 }
 
-// handleDecode reads a page photo with the reader's server decoder and own key. The photo is
-// held in memory only: it isn't stored, and neither it nor the text is logged.
+// handleDecode reads a page photo: with the community key first (unless the reader chose the
+// phone), then with the reader's own key and model. When neither can, it says why and the app
+// reads the page on the phone. The photo is held in memory only: it isn't stored, and neither it
+// nor the text is logged.
 func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	if !s.limits.Allow(fmt.Sprintf("decode|%d", u.ID), 3*time.Second, 20, s.now()) {
@@ -336,12 +348,26 @@ func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, "settings: get", err)
 		return
 	}
+	var why error // why the community key didn't read the page
+	if s.community != nil && row.orDefault().decoder != Device {
+		page, err := s.readCommunity(r.Context(), u.ID, img)
+		if err == nil {
+			httpx.JSON(w, http.StatusOK, page)
+			return
+		}
+		why = err
+	}
 	key, err := s.key(u.ID, row)
 	if errors.Is(err, secret.ErrOpen) {
 		httpx.Error(w, http.StatusConflict, "reader_key_lost", "Your saved OpenRouter key can't be read any more. Enter it again in Settings.")
 		return
 	}
 	if key == "" {
+		if why != nil {
+			status, code, msg := explainCommunity(why)
+			httpx.Error(w, status, code, msg)
+			return
+		}
 		httpx.Error(w, http.StatusConflict, "no_reader_key", "Add your OpenRouter key in Settings to read pages with OpenRouter.")
 		return
 	}
@@ -358,6 +384,7 @@ func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, status, code, msg)
 		return
 	}
+	page.Source = "own"
 	log.Printf("decode: user %d, %s %s: %d blocks in %v", u.ID, dec.Name(), page.Model, len(page.Blocks), took)
 	httpx.JSON(w, http.StatusOK, page)
 }

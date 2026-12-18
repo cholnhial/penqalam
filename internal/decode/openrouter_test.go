@@ -194,3 +194,68 @@ func TestCheckKey(t *testing.T) {
 		t.Fatalf("bad key: %v", err)
 	}
 }
+
+func TestDecodeKeepsUsage(t *testing.T) {
+	o, bodies, _ := fake(t, func(w http.ResponseWriter, _ map[string]any) {
+		b, _ := json.Marshal(map[string]any{
+			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": okPage}}},
+			"usage":   map[string]any{"prompt_tokens": 5962, "completion_tokens": 2795, "cost": 0.00199},
+		})
+		w.Write(b)
+	})
+	p, err := o.Decode(context.Background(), []byte{0xff, 0xd8}, Options{Key: "sk-or-test", Model: CommunityModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (*bodies)[0]["usage"].(map[string]any)["include"] != true {
+		t.Fatal("usage accounting not asked for")
+	}
+	if p.Cost != 0.00199 || p.InputTokens != 5962 || p.OutputTokens != 2795 {
+		t.Fatalf("usage: $%v %d %d", p.Cost, p.InputTokens, p.OutputTokens)
+	}
+	if raw, _ := json.Marshal(p); strings.Contains(string(raw), "0.00199") || strings.Contains(string(raw), "5962") {
+		t.Fatalf("usage leaks to the browser: %s", raw)
+	}
+}
+
+func TestBalance(t *testing.T) {
+	answer := func(credits, key string) *OpenRouter {
+		o, _, _ := fake(t, func(w http.ResponseWriter, _ map[string]any) {})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer sk-or-community" {
+				w.WriteHeader(http.StatusUnauthorized)
+				io.WriteString(w, `{"error":{"code":401,"message":"no"}}`)
+				return
+			}
+			switch r.URL.Path {
+			case "/api/v1/credits":
+				io.WriteString(w, credits)
+			case "/api/v1/key":
+				io.WriteString(w, key)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		o.BaseURL = srv.URL
+		return o
+	}
+	cases := []struct {
+		name, credits, key string
+		want               float64
+	}{
+		{"account balance", `{"data":{"total_credits":10,"total_usage":2.5}}`, `{"data":{"limit_remaining":null}}`, 7.5},
+		{"key limit is lower", `{"data":{"total_credits":10,"total_usage":2.5}}`, `{"data":{"limit_remaining":3.25}}`, 3.25},
+		{"budget is lower", `{"data":{"total_credits":10,"total_usage":0}}`, `{"data":{"limit_remaining":5,"effective_budget":{"remaining_usd":1.5}}}`, 1.5},
+		{"overdrawn", `{"data":{"total_credits":1,"total_usage":1.2}}`, `{"data":{}}`, -0.2},
+	}
+	for _, c := range cases {
+		got, err := answer(c.credits, c.key).Balance(context.Background(), "sk-or-community")
+		if err != nil || got < c.want-1e-9 || got > c.want+1e-9 {
+			t.Errorf("%s: %v, %v (want %v)", c.name, got, err, c.want)
+		}
+	}
+	if _, err := answer(`{}`, `{}`).Balance(context.Background(), "sk-or-wrong"); !errors.Is(err, ErrKeyInvalid) || strings.Contains(err.Error(), "sk-or") {
+		t.Fatalf("wrong key: %v", err)
+	}
+}

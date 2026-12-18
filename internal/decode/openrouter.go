@@ -30,6 +30,15 @@ var Models = []Model{
 	{ID: "anthropic/claude-opus-5.5", Name: "Claude Opus 5.5", Note: "most careful, costs more"},
 }
 
+// The community reader: Penqalam's shared OpenRouter key (OPENROUTER_COMMUNITY_API_KEY) reads
+// pages first, with this model, up to CommunityDailyPages a reader a day. Haiku read both test
+// pages word for word as Sonnet did, for about a tenth of the cost ($0.002 a page against
+// $0.023 for p. 164; Stage 6).
+const (
+	CommunityModel      = "anthropic/claude-haiku-5.5"
+	CommunityDailyPages = 30
+)
+
 // DefaultModel is the recommended model: as accurate as any in the benchmark, and the fastest.
 const DefaultModel = "anthropic/claude-sonnet-5.5"
 
@@ -81,6 +90,7 @@ func (o *OpenRouter) Decode(ctx context.Context, jpeg []byte, opts Options) (*Pa
 		"provider":   map[string]any{"data_collection": "deny", "require_parameters": true},
 		"reasoning":  map[string]any{"effort": "low"}, // reading a page needs little
 		"max_tokens": 16000,
+		"usage":      map[string]any{"include": true}, // the cost of the read, for logs and the community budget
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
@@ -92,6 +102,11 @@ func (o *OpenRouter) Decode(ctx context.Context, jpeg []byte, opts Options) (*Pa
 				Refusal string `json:"refusal"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int     `json:"prompt_tokens"`
+			CompletionTokens int     `json:"completion_tokens"`
+			Cost             float64 `json:"cost"`
+		} `json:"usage"`
 		Error *apiError `json:"error"`
 	}
 	send := func() error {
@@ -131,7 +146,9 @@ func (o *OpenRouter) Decode(ctx context.Context, jpeg []byte, opts Options) (*Pa
 	if err != nil {
 		return nil, err
 	}
-	return mp.page(model), nil
+	p := mp.page(model)
+	p.Cost, p.InputTokens, p.OutputTokens = resp.Usage.Cost, resp.Usage.PromptTokens, resp.Usage.CompletionTokens
+	return p, nil
 }
 
 // parsePage reads the model's JSON, forgiving a code fence or a one-item array around it.
@@ -187,6 +204,41 @@ func (o *OpenRouter) CheckKey(ctx context.Context, key string) ([]string, error)
 		}
 	}
 	return out, nil
+}
+
+// Balance is how many dollars the key can still spend: the account's credit left, or the key's
+// own limit or budget when that is lower. It can be negative when the account is overdrawn.
+func (o *OpenRouter) Balance(ctx context.Context, key string) (float64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var credits struct {
+		Data struct {
+			TotalCredits float64 `json:"total_credits"`
+			TotalUsage   float64 `json:"total_usage"`
+		} `json:"data"`
+	}
+	if err := o.call(ctx, http.MethodGet, "/api/v1/credits", key, nil, &credits); err != nil {
+		return 0, err
+	}
+	left := credits.Data.TotalCredits - credits.Data.TotalUsage
+	var info struct {
+		Data struct {
+			LimitRemaining  *float64 `json:"limit_remaining"`
+			EffectiveBudget *struct {
+				RemainingUSD *float64 `json:"remaining_usd"`
+			} `json:"effective_budget"`
+		} `json:"data"`
+	}
+	if err := o.call(ctx, http.MethodGet, "/api/v1/key", key, nil, &info); err != nil {
+		return 0, err
+	}
+	if l := info.Data.LimitRemaining; l != nil && *l < left {
+		left = *l
+	}
+	if b := info.Data.EffectiveBudget; b != nil && b.RemainingUSD != nil && *b.RemainingUSD < left {
+		left = *b.RemainingUSD
+	}
+	return left, nil
 }
 
 // apiError is OpenRouter's error body: {"error":{"code":403,"message":"…","metadata":{…}}}.

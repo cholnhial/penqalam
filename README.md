@@ -43,6 +43,7 @@ Environment:
 | `APP_BASE_URL` | `https://penqalam.com` | links in emails, the only Origin allowed on API writes, and `Secure` cookies when https |
 | `GOOGLE_BOOKS_API_KEY` | unset | enables Google Books as the second book catalog; without it only Open Library is used |
 | `OPENLIBRARY_BASE_URL`, `OPENLIBRARY_COVERS_URL`, `GOOGLE_BOOKS_BASE_URL`, `GOOGLE_BOOKS_COVERS_URL` | the public APIs | for tests (CI points Open Library at a closed port) |
+| `OPENROUTER_COMMUNITY_API_KEY` | unset | turns on the free reader: this OpenRouter key reads pages first (Claude Haiku 5.5, 30 pages a reader a day) while its account has credit |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | for tests (a fake OpenRouter) |
 
 ## Accounts
@@ -84,7 +85,8 @@ API (`/api/…`, signed in): `GET catalog/search?q=`, `GET catalog/isbn/{isbn}`,
 ## Capture
 `/capture` photographs a page and reads it, as taken (nothing cropped or painted out), into a digital page (`PageDoc`: blocks of styled text, like an ebook).
 Decoders are pluggable (`web/src/lib/capture/decoders/`, and `internal/decode` on the server):
-- **OpenRouter**, with the reader's own key from Settings: the server sends the page to the model the reader chose from a benchmarked list, through providers that don't keep or train on prompts, with a prompt that transcribes it in the book's own format and style (`internal/decode/openrouter.go`). Keys are sealed with AES-256-GCM under `DATA_DIR/secret.key` (`internal/secret`) and only the last 4 characters are shown. `OPENROUTER_BASE_URL` points the server at a fake for tests.
+- **The free reader** (when `OPENROUTER_COMMUNITY_API_KEY` is set): the server's own OpenRouter key reads pages first, with Claude Haiku 5.5, up to 30 pages a reader a day (counted in `community_usage`), while the key's account keeps more than $0.10 of credit (asked at most once a minute; `internal/settings/community.go`). Readers who choose the phone in Settings never use it.
+- **OpenRouter**, with the reader's own key from Settings, for pages the free reader can't take: the server sends the page to the model the reader chose from a benchmarked list, through providers that don't keep or train on prompts, with a prompt that transcribes it in the book's own format and style (`internal/decode/openrouter.go`). Keys are sealed with AES-256-GCM under `DATA_DIR/secret.key` (`internal/secret`) and only the last 4 characters are shown. `OPENROUTER_BASE_URL` points the server at a fake for tests.
 - **Tesseract.js on the device**: used when there's no key, and as the fallback when OpenRouter fails. It reads a grey copy with the light evened out (`light.ts`), turned upright if the photo is sideways (`orient.ts`), and drops words outside the page's main column (`layout.ts`).
 
 The page is shown as text and highlighted like an e-reader: long-press a word, drag the two marks, **Highlight**. The image, layout and page code is in `web/src/lib/capture/` (unit-tested with Vitest, `npm test`) and the reading view in `web/src/lib/components/PageText.svelte`.
@@ -129,7 +131,8 @@ Penqalam is one binary and one SQLite file, so it runs on any small Linux server
    the server name and port). `penqalam backup` with `deploy/penqalam-backup.{service,timer}`
    keeps nightly snapshots.
 4. **Reading pages:** each reader adds their own OpenRouter key in Settings; without one, pages
-   are read on the phone. Nothing else needs an account anywhere. `GOOGLE_BOOKS_API_KEY` is
+   are read on the phone. To read pages for everyone on your own credit, set
+   `OPENROUTER_COMMUNITY_API_KEY` (and ideally a credit limit on that key at OpenRouter). Nothing else needs an account anywhere. `GOOGLE_BOOKS_API_KEY` is
    optional and adds a second book catalog.
 
 The landing page, Privacy and Terms describe penqalam.com; edit `web/src/lib/book/content.ts`

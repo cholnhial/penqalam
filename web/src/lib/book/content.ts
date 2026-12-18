@@ -81,10 +81,10 @@ export const units: Unit[] = [
     kind: 'feature',
     title: 'Choose who reads your pages',
     body: [
-      'For the best accuracy, add your OpenRouter key and pick a model. Claude, Gemini and others read a page in seconds, for a cent or two, through providers that don’t keep or train on your pages.',
-      'Without a key, your phone reads the page itself: free and private, but much less accurate, so we don’t recommend it.',
+      'Penqalam reads your pages for free: Claude Haiku reads each one in seconds, up to 30 a day, on credit we keep topped up, through providers that don’t keep or train on your pages.',
+      'Want more, or another model? Add your own OpenRouter key. Or let your phone read the page itself: private, but much less accurate.',
     ],
-    art: { kind: 'shot', src: settingsReader, alt: 'Penqalam’s settings for reading pages: OpenRouter with your key, recommended, and the list of models to choose from', tint: 'yellow' },
+    art: { kind: 'shot', src: settingsReader, alt: 'Penqalam’s settings for reading pages: the free reader, recommended, with 30 pages a day; on your phone; and your own OpenRouter key, optional', tint: 'yellow' },
   },
   {
     id: 'anywhere',
@@ -132,14 +132,14 @@ export const units: Unit[] = [
         {
           heading: 'What we keep',
           text: [
-            'Your email address and a one-way hash of your password (argon2id). The books you add, your highlights, notes and page numbers, and how you’ve chosen to read pages.',
+            'Your email address and a one-way hash of your password (argon2id). The books you add, your highlights, notes and page numbers, how you’ve chosen to read pages, and a count of today’s free pages.',
             'If you add an OpenRouter key, it’s stored encrypted, and only its last four characters are ever shown.',
           ],
         },
         {
           heading: 'What we don’t',
           text: [
-            'Photos of your pages, or the text read from them: those stay on your phone. There are no analytics, ads or trackers, and the only cookie is the one that keeps you signed in.',
+            'Photos of your pages, or the text read from them: they’re read, never stored. There are no analytics, ads or trackers, and the only cookie is the one that keeps you signed in.',
           ],
         },
       ],
@@ -147,7 +147,7 @@ export const units: Unit[] = [
         {
           heading: 'Who else is involved',
           text: [
-            'With OpenRouter on, each page you photograph goes through penqalam.com to OpenRouter and the model’s provider to be read, with your key. Only providers that don’t keep or train on pages are used, and we don’t store or log the page.',
+            'Unless you choose your phone, each page you photograph goes through penqalam.com to OpenRouter and the model’s provider to be read, on our free credit or your own key. Only providers that don’t keep or train on pages are used, and we don’t store or log the page.',
             'Book searches go to Open Library and Google Books through our server, with only the title or ISBN. Mailjet sends our emails. The server is hosted by Linode (Akamai).',
           ],
         },
@@ -180,7 +180,7 @@ export const units: Unit[] = [
           heading: 'What’s yours',
           text: [
             'Your highlights and notes are yours. The words you highlight belong to their authors: keep them for your own reading and study, not for copying books.',
-            'Pages read with OpenRouter are billed by OpenRouter to your key.',
+            'The free reader is best effort: up to 30 pages a day, and it may pause or change. Pages read with your own key are billed to it by OpenRouter.',
           ],
         },
       ],

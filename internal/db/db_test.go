@@ -59,16 +59,17 @@ func TestCascadeDeletes(t *testing.T) {
 	mustExec(`INSERT INTO users (id, email, password_hash, created_at) VALUES (1, 'a@example.com', 'x', 1)`)
 	mustExec(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (x'01', 1, 1, 2)`)
 	mustExec(`INSERT INTO email_tokens (token_hash, user_id, purpose, expires_at, created_at) VALUES (x'02', 1, 'verify', 2, 1)`)
+	mustExec(`INSERT INTO community_usage (user_id, day, pages) VALUES (1, '2026-12-18', 3)`)
 	mustExec(`DELETE FROM users WHERE id = 1`)
 	var n int
-	d.QueryRow(`SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM email_tokens)`).Scan(&n)
+	d.QueryRow(`SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM email_tokens) + (SELECT count(*) FROM community_usage)`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("%d rows left after deleting the user", n)
 	}
 }
 
 // Stage 3d: OpenAI keys can't call OpenRouter, so they're cleared and those readers go back to
-// the phone; readers already on the phone keep it.
+// the phone. Stage 6 then moves every reader on the phone to the community reader.
 func TestMigrationClearsOpenAIKeys(t *testing.T) {
 	ctx := context.Background()
 	d, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "old.db"))
@@ -103,7 +104,7 @@ func TestMigrationClearsOpenAIKeys(t *testing.T) {
 		if err := rows.Scan(&id, &decoder, &model, &noKey, &hint); err != nil {
 			t.Fatal(err)
 		}
-		if decoder != "device" || model != "" || !noKey || hint != "" {
+		if decoder != "openrouter" || model != "" || !noKey || hint != "" {
 			t.Fatalf("user %d: decoder %q model %q key cleared %v hint %q", id, decoder, model, noKey, hint)
 		}
 	}

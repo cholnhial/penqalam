@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -26,6 +27,7 @@ const (
 	goodKey  = "sk-or-test-good-0123456789abcdWXYZ"
 	poorKey  = "sk-or-test-poor-0123456789abcdPOOR" // valid, but can't use any offered model
 	otherKey = "sk-or-test-othr-0123456789abcdOTHR"
+	commKey  = "sk-or-test-comm-0123456789abcdCOMM" // Penqalam's community key
 )
 
 // fakeRouter answers /api/v1/key, /api/v1/models/user and /api/v1/chat/completions like
@@ -38,6 +40,25 @@ type fakeRouter struct {
 	delay    time.Duration
 	requests []map[string]any // chat completion bodies
 	auths    []string
+	// The community key's account: its credit left, and a failure for its reads only.
+	credits     float64
+	commStatus  int
+	commErrBody string
+	balanceAsks int
+	reqAuths    []string // the Authorization of each chat completion
+}
+
+// commReads counts chat completions sent with the community key.
+func (f *fakeRouter) commReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for i, r := range f.requests {
+		if f.reqAuths[i] == "Bearer "+commKey && r != nil {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *fakeRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,14 +67,20 @@ func (f *fakeRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.auths = append(f.auths, r.Header.Get("Authorization"))
 	f.mu.Unlock()
 	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if key != goodKey && key != poorKey && key != otherKey {
+	if key != goodKey && key != poorKey && key != otherKey && key != commKey {
 		w.WriteHeader(401)
 		io.WriteString(w, `{"error":{"code":401,"message":"User not found for key `+key+`"}}`)
 		return
 	}
 	switch r.URL.Path {
 	case "/api/v1/key":
-		io.WriteString(w, `{"data":{"label":"sk-or-v1-abc...xyz","usage":0,"limit":null}}`)
+		io.WriteString(w, `{"data":{"label":"sk-or-v1-abc...xyz","usage":0,"limit":null,"limit_remaining":null}}`)
+	case "/api/v1/credits":
+		f.mu.Lock()
+		f.balanceAsks++
+		credits := f.credits
+		f.mu.Unlock()
+		fmt.Fprintf(w, `{"data":{"total_credits":%g,"total_usage":0}}`, credits)
 	case "/api/v1/models/user":
 		ids := `{"id":"openai/gpt-5.5"},{"id":"anthropic/claude-haiku-5.5"},{"id":"google/gemini-3.5-flash"},{"id":"anthropic/claude-sonnet-5.5"}`
 		if key == poorKey {
@@ -65,7 +92,14 @@ func (f *fakeRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.mu.Lock()
 		f.requests = append(f.requests, body)
+		f.reqAuths = append(f.reqAuths, r.Header.Get("Authorization"))
+		commStatus, commErrBody := f.commStatus, f.commErrBody
 		f.mu.Unlock()
+		if key == commKey && commStatus != 0 {
+			w.WriteHeader(commStatus)
+			io.WriteString(w, commErrBody)
+			return
+		}
 		if delay > 0 {
 			select {
 			case <-time.After(delay):
@@ -86,7 +120,10 @@ func (f *fakeRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// What comes back when the model's filter stops the answer: a partial page.
 			finish, page = "content_filter", `{"running_head":"The Righteous`
 		}
-		out, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": finish, "message": map[string]any{"content": page}}}})
+		out, _ := json.Marshal(map[string]any{
+			"choices": []any{map[string]any{"finish_reason": finish, "message": map[string]any{"content": page}}},
+			"usage":   map[string]any{"prompt_tokens": 5962, "completion_tokens": 2795, "cost": 0.002},
+		})
 		w.Write(out)
 	default:
 		w.WriteHeader(404)
@@ -152,6 +189,20 @@ func newHarness(t *testing.T) *harness {
 	log.SetOutput(logs)
 	t.Cleanup(func() { log.SetOutput(io.Discard) })
 	return &harness{t: t, h: mux, svc: svc, ai: ai, box: mb, logs: logs, router: router}
+}
+
+// newCommunityHarness is a harness with the community reader on, its account holding $10.
+func newCommunityHarness(t *testing.T) (*harness, *Community) {
+	h := newHarness(t)
+	h.ai.set(func(f *fakeRouter) { f.credits = 10 })
+	c := NewCommunity(commKey, h.router)
+	h.svc.UseCommunity(c)
+	return h, c
+}
+
+func (r resp) community() map[string]any {
+	o, _ := r.body["community"].(map[string]any)
+	return o
 }
 
 type resp struct {
@@ -224,7 +275,7 @@ func photo(b []byte) map[string]string {
 // noSecrets fails when the key, the photo or the page's text reached the logs or a response.
 func (h *harness) noSecrets(where string, texts ...string) {
 	h.t.Helper()
-	for _, s := range []string{goodKey, otherKey, "nothing tran", base64.StdEncoding.EncodeToString(jpeg)[:40]} {
+	for _, s := range []string{goodKey, otherKey, commKey, "nothing tran", base64.StdEncoding.EncodeToString(jpeg)[:40]} {
 		for _, t := range append(texts, h.logs.String()) {
 			if strings.Contains(t, s) {
 				h.t.Fatalf("%s leaks %q", where, s[:12])

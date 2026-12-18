@@ -105,6 +105,11 @@ func main() {
 	decoders := decode.Registry{}
 	decoders.Add(reader)
 	settingsSvc := settings.New(database, box, decoders, reader, authSvc)
+	// The community reader: Penqalam's shared OpenRouter key reads pages first (optional).
+	if c := settings.NewCommunity(os.Getenv("OPENROUTER_COMMUNITY_API_KEY"), reader); c != nil {
+		settingsSvc.UseCommunity(c)
+		log.Printf("community reader on: %s, %d pages a reader a day", decode.CommunityModel, decode.CommunityDailyPages)
+	}
 	go settingsSvc.RunCleanup(ctx, time.Hour)
 
 	port := getenv("PORT", "8080")

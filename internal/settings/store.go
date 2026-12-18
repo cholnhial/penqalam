@@ -19,17 +19,18 @@ type row struct {
 	updatedAt int64
 }
 
-// orDefault copies the row, or gives the defaults when the reader has none yet.
+// orDefault copies the row, or gives the defaults when the reader has none yet: read with AI
+// (the community key, then their own; the phone when there's neither).
 func (r *row) orDefault() row {
 	if r == nil {
-		return row{decoder: Device, model: decode.DefaultModel}
+		return row{decoder: "openrouter", model: decode.DefaultModel}
 	}
 	c := *r
 	if c.model == "" {
 		c.model = decode.DefaultModel
 	}
 	if c.decoder == "" {
-		c.decoder = Device
+		c.decoder = "openrouter"
 	}
 	return c
 }
@@ -56,5 +57,39 @@ func (s store) put(ctx context.Context, userID int64, r row) error {
 		ON CONFLICT (user_id) DO UPDATE SET decoder = excluded.decoder, model = excluded.model,
 			api_key = excluded.api_key, api_key_hint = excluded.api_key_hint, updated_at = excluded.updated_at`,
 		userID, r.decoder, r.model, r.apiKey, r.keyHint, r.updatedAt)
+	return err
+}
+
+// communityPages is how many pages the reader has read with the community key on day.
+func (s store) communityPages(ctx context.Context, userID int64, day string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT pages FROM community_usage WHERE user_id = ? AND day = ?`, userID, day).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
+// claimCommunityPage counts one more community page for the reader on day, unless they have
+// read limit already; it reports whether the page was counted. One statement, so two pages sent
+// at once can't both take the last one.
+func (s store) claimCommunityPage(ctx context.Context, userID int64, day string, limit int) (bool, error) {
+	if limit <= 0 {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO community_usage (user_id, day, pages) VALUES (?, ?, 1)
+		ON CONFLICT (user_id, day) DO UPDATE SET pages = pages + 1 WHERE pages < ?`,
+		userID, day, limit)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// pruneCommunity forgets the counts of days before day.
+func (s store) pruneCommunity(ctx context.Context, before string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM community_usage WHERE day < ?`, before)
 	return err
 }

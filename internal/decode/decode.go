@@ -17,6 +17,12 @@ type Page struct {
 	Rotation int    `json:"rotation"`
 	Engine   string `json:"engine"`
 	Model    string `json:"model,omitempty"`
+	// Source is whose key read the page: "community" (Penqalam's shared key) or "own".
+	Source string `json:"source,omitempty"`
+	// Usage as OpenRouter reported it. Kept on the server for logs; never sent to the browser.
+	Cost         float64 `json:"-"` // US dollars
+	InputTokens  int     `json:"-"`
+	OutputTokens int     `json:"-"`
 }
 
 // Block kinds.

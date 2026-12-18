@@ -141,9 +141,10 @@ jobs:
           test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 404
           test "$(code $B/api/books)" = 401
 
-          # Reading pages: on the phone by default; no key → the server won't decode; a key
-          # can't be saved while OpenRouter is unreachable. The key file is the server's alone.
-          test "$(code -b /tmp/jar $B/api/settings/decoding)" = 200 && grep -q '"decoder":"device"' /tmp/body
+          # Reading pages: CI has no community key, so the free reader is off and pages are read
+          # on the phone; no key → the server won't decode; a key can't be saved while OpenRouter
+          # is unreachable. The key file is the server's alone.
+          test "$(code -b /tmp/jar $B/api/settings/decoding)" = 200 && grep -q '"decoder":"device"' /tmp/body && grep -q '"community":{"on":false' /tmp/body
           test "$(code -b /tmp/jar -H "$J" -d '{"image":"/9j/4AAQ"}' $B/api/decode)" = 409 && grep -q no_reader_key /tmp/body
           test "$(code -b /tmp/jar -H "$J" -X PUT -d '{"key":"sk-or-ci-0123456789abcdefghijkl"}' $B/api/settings/decoding)" = 502
           test "$(code -H "$J" -d '{"image":"/9j/4AAQ"}' $B/api/decode)" = 401
@@ -218,11 +219,13 @@ jobs:
           MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
           # Second book catalog (Open Library is first and needs no key).
           GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
+          # The community reader: Penqalam's shared OpenRouter key, which reads pages first.
+          OPENROUTER_COMMUNITY_API_KEY: ${{ secrets.OPENROUTER_COMMUNITY_API_KEY }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD,GOOGLE_BOOKS_API_KEY
+          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD,GOOGLE_BOOKS_API_KEY,OPENROUTER_COMMUNITY_API_KEY
           script: |
             set -euo pipefail
             RELEASE="$DEPLOY_PATH/release"
@@ -239,7 +242,7 @@ jobs:
             # --- Runtime config: localhost only, nginx is the public face ---
             # Secrets go into a root-only file that systemd reads (EnvironmentFile). systemd
             # would reinterpret quotes, backslashes and spaces, so refuse values containing them.
-            for var in MAIL_HOST MAIL_USERNAME MAIL_PASSWORD GOOGLE_BOOKS_API_KEY; do
+            for var in MAIL_HOST MAIL_USERNAME MAIL_PASSWORD GOOGLE_BOOKS_API_KEY OPENROUTER_COMMUNITY_API_KEY; do
               case "${!var}" in
                 '') echo "::warning::$var is empty" ;;
                 *[[:space:]\'\"\\]*) echo "$var contains a space, quote or backslash; systemd can't read it unquoted"; exit 1 ;;
@@ -255,6 +258,7 @@ jobs:
               echo "MAIL_USERNAME=$MAIL_USERNAME"
               echo "MAIL_PASSWORD=$MAIL_PASSWORD"
               echo "GOOGLE_BOOKS_API_KEY=$GOOGLE_BOOKS_API_KEY"
+              echo "OPENROUTER_COMMUNITY_API_KEY=$OPENROUTER_COMMUNITY_API_KEY"
             } > "$DEPLOY_PATH/.env.new"
             mv -f "$DEPLOY_PATH/.env.new" "$DEPLOY_PATH/.env"
             umask 022

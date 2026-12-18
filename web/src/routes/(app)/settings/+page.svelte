@@ -77,11 +77,39 @@
     }
   }
 
+  // The ways pages can be read. With Penqalam's free reader on, it comes first and the reader's
+  // own key is optional; without it (self-hosted, no community key), their key is the way.
+  const free = $derived(decoding?.community?.on ? decoding.community : null)
+  const choices = $derived([
+    free
+      ? {
+          value: 'openrouter' as const,
+          icon: Sparkles,
+          label: 'Penqalam’s free reader',
+          note:
+            `${free.modelName} reads each page through OpenRouter, on credit Penqalam keeps topped up. Up to ${free.daily} pages a day, ${free.left} left today. When it can’t, your own key below reads the page, or your phone.` +
+            (free.available ? '' : free.left > 0 ? ' Paused for now while its credit is topped up.' : ''),
+        }
+      : {
+          value: 'openrouter' as const,
+          icon: Sparkles,
+          label: 'OpenRouter, with your key',
+          note: 'The most accurate: an AI model reads the whole page and keeps italics, quotations and the layout. Uses your OpenRouter credit.',
+        },
+    {
+      value: 'device' as const,
+      icon: Smartphone,
+      label: 'On your phone',
+      note: 'Free and private: the photo never leaves your phone. Plain text, and less accurate. Also used when OpenRouter can’t read a page.',
+    },
+  ])
+
   async function saveKey(e: SubmitEvent) {
     e.preventDefault()
     keyError = ''
     if (!key.trim()) return (keyError = 'Paste your OpenRouter API key.')
-    if (await change('key', () => saveDecoding({ key: key.trim() }), 'Key saved. Pages are now read through OpenRouter.')) key = ''
+    const done = free ? 'Key saved. It reads the pages the free reader can’t.' : 'Key saved. Pages are now read through OpenRouter.'
+    if (await change('key', () => saveDecoding({ key: key.trim() }), done)) key = ''
   }
 
   // --- Delete account ---
@@ -165,8 +193,8 @@
     <div class="mt-3 h-40 animate-pulse rounded-xl border bg-card"></div>
   {:else}
     <div role="radiogroup" aria-label="How pages are read" class="mt-3 grid gap-2">
-      {#each [{ value: 'openrouter' as const, icon: Sparkles, label: 'OpenRouter, with your key', recommended: true, note: 'The most accurate: an AI model reads the whole page and keeps italics, quotations and the layout. Uses your OpenRouter credit.' }, { value: 'device' as const, icon: Smartphone, label: 'On your phone', recommended: false, note: 'Free and private: the photo never leaves your phone. Plain text, and less accurate. Also used when OpenRouter can’t read a page.' }] as o (o.value)}
-        {@const disabled = o.value === 'openrouter' && !decoding.reader.hasKey}
+      {#each choices as o (o.value)}
+        {@const disabled = o.value === 'openrouter' && !decoding.reader.hasKey && !free}
         <button
           type="button"
           role="radio"
@@ -182,7 +210,7 @@
           <span class="min-w-0">
             <span class="flex flex-wrap items-center gap-2 font-semibold">
               {o.label}
-              {#if o.recommended}<span class="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Recommended</span>{/if}
+              {#if o.value === 'openrouter'}<span class="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Recommended</span>{/if}
             </span>
             <span class="mt-0.5 block text-sm text-muted-foreground">{o.note}{disabled ? ' Add your key below first.' : ''}</span>
           </span>
@@ -191,11 +219,17 @@
     </div>
 
     <div class="mt-4 rounded-xl border bg-card p-4">
-      <div class="flex items-center gap-2 font-semibold"><KeyRound class="size-4 text-primary" /> OpenRouter key</div>
+      <div class="flex items-start gap-2 font-semibold">
+        <KeyRound class="mt-1 size-4 shrink-0 text-primary" />
+        <span>
+          {free ? 'Your own OpenRouter key' : 'OpenRouter key'}
+          {#if free}<span class="ml-1 text-sm font-normal text-muted-foreground">(optional)</span>{/if}
+        </span>
+      </div>
       {#if decoding.reader.hasKey}
         <div class="mt-3 flex items-center justify-between gap-3">
           <span class="font-mono text-sm" data-testid="key-hint">Key ending …{decoding.reader.hint}</span>
-          <Button variant="outline" class="h-10" disabled={!!busy} onclick={() => change('remove', removeKey, 'Key removed. Pages are read on your phone.')}>
+          <Button variant="outline" class="h-10" disabled={!!busy} onclick={() => change('remove', removeKey, free ? 'Key removed.' : 'Key removed. Pages are read on your phone.')}>
             {busy === 'remove' ? 'Removing…' : 'Remove'}
           </Button>
         </div>
@@ -213,7 +247,9 @@
                 <option value={m}>{modelName(decoding, m)}{modelNote(m) ? ` (${modelNote(m)})` : ''}</option>
               {/each}
             </select>
-            <p class="text-sm text-muted-foreground">Each was tested on real book pages. If one can’t read a page, another may.</p>
+            <p class="text-sm text-muted-foreground">
+              {free ? 'Reads the pages the free reader can’t. ' : ''}Each was tested on real book pages. If one can’t read a page, another may.
+            </p>
           </div>
         {/if}
       {:else}
@@ -221,7 +257,7 @@
           <p class="mt-2 text-sm text-destructive">Your saved key can’t be read any more. Enter it again.</p>
         {/if}
         <p class="mt-2 text-sm text-muted-foreground">
-          Create one at openrouter.ai/keys and add credit there. Penqalam checks it with OpenRouter, then keeps it encrypted; only its last 4 characters are ever shown.
+          {free ? `For more than ${free.daily} pages a day, or to choose the model. ` : ''}Create one at openrouter.ai/keys and add credit there. Penqalam checks it with OpenRouter, then keeps it encrypted; only its last 4 characters are ever shown.
         </p>
         <form class="mt-3 flex gap-2" onsubmit={saveKey}>
           <Input
@@ -244,7 +280,13 @@
 
     <p class="mt-3 flex items-start gap-2 text-sm text-muted-foreground">
       <ShieldCheck class="mt-0.5 size-4 shrink-0" />
-      <span>With OpenRouter on, pages you capture are sent through OpenRouter to the model’s provider to be read, using your key and credit. Only providers that don’t keep pages or train on them are used, and Penqalam doesn’t keep the photos.</span>
+      <span>
+        {#if free}
+          Unless you choose your phone, pages you capture are sent through penqalam.com and OpenRouter to the model’s provider to be read, on Penqalam’s credit or your key’s. Only providers that don’t keep pages or train on them are used, and Penqalam doesn’t keep the photos.
+        {:else}
+          With OpenRouter on, pages you capture are sent through OpenRouter to the model’s provider to be read, using your key and credit. Only providers that don’t keep pages or train on them are used, and Penqalam doesn’t keep the photos.
+        {/if}
+      </span>
     </p>
   {/if}
 </section>

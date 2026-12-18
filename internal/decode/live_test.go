@@ -43,7 +43,8 @@ func TestLiveOpenRouter(t *testing.T) {
 				t.Errorf("%s with %s: %v", path, model, err)
 				continue
 			}
-			t.Logf("=== %s · %s · %.1f s · head %q · page %q · rotation %d\n%s", path, model, time.Since(start).Seconds(), p.RunningHead, p.PageNumber, p.Rotation, Markdown(p))
+			t.Logf("=== %s · %s · %.1f s · $%.5f (%d in, %d out tokens) · head %q · page %q · rotation %d\n%s", path, model, time.Since(start).Seconds(),
+				p.Cost, p.InputTokens, p.OutputTokens, p.RunningHead, p.PageNumber, p.Rotation, Markdown(p))
 		}
 	}
 }

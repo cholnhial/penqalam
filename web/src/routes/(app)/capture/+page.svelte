@@ -26,7 +26,7 @@
   import PageText from '$lib/components/PageText.svelte'
   import PageSearch from '$lib/components/PageSearch.svelte'
   import { byline, getBook, listBooks, type Book } from '$lib/books'
-  import { getDecoding, modelName, type Decoding } from '$lib/decoding'
+  import { getDecoding, modelName, readsWithAI, type Decoding } from '$lib/decoding'
   import { addHighlight, deleteHighlight, updateHighlight } from '$lib/highlights'
   import { decode, rotate } from '$lib/capture/image'
   import { docTokens, rangeText, type Turn } from '$lib/capture/doc'
@@ -79,7 +79,7 @@
       () => (decoding = null),
     )
   })
-  const usesModel = $derived(decoding?.decoder === 'openrouter' && decoding.reader.hasKey)
+  const usesModel = $derived(readsWithAI(decoding))
 
   // --- the open page ---
   const open = $derived<OpenPage | null>(current.page && current.page.bookId === bookId ? current.page : null)
@@ -170,6 +170,8 @@
       progress = p
     })
     if (mine !== run) return
+    // One fewer free page today; the server keeps the real count.
+    if (out.doc.source === 'community' && decoding?.community) decoding.community.left = Math.max(decoding.community.left - 1, 0)
     const photo = await jpeg(out.upright)
     if (mine !== run) return
     // The new page replaces the open one. Its highlights are already saved to their book.
@@ -339,17 +341,21 @@
   const statsLine = $derived.by(() => {
     if (!open) return ''
     const { doc, stats } = open
+    const left = decoding?.community?.left ?? 0
     const reader =
-      doc.engine === 'openrouter'
-        ? `Read by ${modelName(decoding, doc.model) || 'an AI model'} via OpenRouter`
-        : doc.engine === 'openai'
-          ? `Read by OpenAI${doc.model ? ` (${doc.model})` : ''}`
-          : 'Read on your phone (Tesseract 7)'
+      doc.engine === 'openrouter' && doc.source === 'community'
+        ? `Read by ${modelName(decoding, doc.model) || 'an AI model'}, Penqalam’s free reader,`
+        : doc.engine === 'openrouter'
+          ? `Read by ${modelName(decoding, doc.model) || 'an AI model'}${doc.source === 'own' ? ' with your key' : ''} via OpenRouter`
+          : doc.engine === 'openai'
+            ? `Read by OpenAI${doc.model ? ` (${doc.model})` : ''}`
+            : 'Read on your phone (Tesseract 7)'
     return [
       `${reader} in ${secs(stats.ms)}${stats.firstRun ? ', first run' : ''}`,
       `${flat.length} words`,
       doc.confidence !== undefined ? `${Math.round(doc.confidence)}% sure` : '',
       stats.turned ? `turned ${stats.turned}°` : '',
+      doc.source === 'community' && left <= 2 ? `${left} free ${left === 1 ? 'page' : 'pages'} left today` : '',
     ]
       .filter(Boolean)
       .join(' · ')

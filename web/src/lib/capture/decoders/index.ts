@@ -1,7 +1,8 @@
-// Picks the decoder for a page: OpenRouter when the reader chose it and has a key, else the
-// phone. When OpenRouter fails, the phone reads the page instead and says why.
+// Picks the decoder for a page: an AI model through OpenRouter (Penqalam's free reader, then the
+// reader's own key; the server picks) unless the reader chose the phone. When neither can read
+// it, the phone reads the page instead and says why.
 import { ApiError } from '../../api'
-import type { Decoding } from '../../decoding'
+import { readsWithAI, type Decoding } from '../../decoding'
 import { openrouter } from './openrouter'
 import { tesseract } from './tesseract'
 import type { DecodeInput, Decoded, Decoder, OnProgress } from './types'
@@ -28,6 +29,10 @@ export function whyFailed(e: unknown): string {
       return 'the model’s safety filter stopped on some of the text; another model in Settings may read it'
     case 'decode_timeout':
       return 'no answer in time'
+    case 'community_limit':
+      return 'you’ve read today’s free pages; add your own OpenRouter key in Settings for more'
+    case 'community_empty':
+      return 'the free reader’s credit has run out for now'
     case 'no_reader_key':
     case 'reader_key_lost':
       return 'your key needs entering again in Settings'
@@ -45,12 +50,18 @@ export async function decodePage(
   settings: Decoding | null,
   onProgress: OnProgress,
 ): Promise<Decoded & { notice?: string }> {
-  if (settings?.decoder === 'openrouter' && settings.reader.hasKey) {
+  if (readsWithAI(settings)) {
     try {
       return await openrouter.decode(input, onProgress)
     } catch (e) {
       console.warn('OpenRouter decoding failed', e)
-      const notice = `The page couldn't be read (${whyFailed(e)}). It was read on your phone instead.`
+      const code = e instanceof ApiError ? e.code : ''
+      const notice =
+        code === 'community_limit'
+          ? 'You’ve read today’s free pages, so this one was read on your phone. Add your own OpenRouter key in Settings to read more with AI.'
+          : code === 'community_empty'
+            ? 'The free reader’s credit has run out for now, so this page was read on your phone.'
+            : `The page couldn't be read (${whyFailed(e)}). It was read on your phone instead.`
       return { ...(await tesseract.decode(input, onProgress)), notice }
     }
   }

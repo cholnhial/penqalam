@@ -17,6 +17,8 @@ export type PageDoc = {
   /** Which decoder read it: 'openrouter' or 'tesseract' ('openai' before Stage 3d). */
   engine: string
   model?: string
+  /** Whose key read it: Penqalam's community key (the free reader) or the reader's own. */
+  source?: 'community' | 'own'
   /** Tesseract's confidence, 0–100. */
   confidence?: number
 }
