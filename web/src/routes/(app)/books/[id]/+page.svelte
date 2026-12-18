@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { goto } from '$app/navigation'
   import { page } from '$app/state'
   import { toast } from 'svelte-sonner'
@@ -10,6 +11,7 @@
   import Highlighter from '@lucide/svelte/icons/highlighter'
   import Copy from '@lucide/svelte/icons/copy'
   import Check from '@lucide/svelte/icons/check'
+  import NotebookPen from '@lucide/svelte/icons/notebook-pen'
   import BookCover from '$lib/components/BookCover.svelte'
   import EmptyState from '$lib/components/EmptyState.svelte'
   import { Button } from '$lib/components/ui/button'
@@ -19,7 +21,7 @@
   import { ApiError, errorMessage } from '$lib/api'
   import { byline, deleteBook, details, getBook, type Book } from '$lib/books'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
-  import { deleteHighlight, listHighlights, type Highlight } from '$lib/highlights'
+  import { deleteHighlight, listHighlights, updateHighlight, type Highlight } from '$lib/highlights'
 
   let book = $state<Book | null>(null)
   let error = $state<{ notFound: boolean; message: string } | null>(null)
@@ -78,6 +80,57 @@
       setTimeout(() => copied === h.id && (copied = null), 1500)
     } catch {
       // Clipboard blocked.
+    }
+  }
+
+  // Arriving from Search (/books/3#h-12): bring that highlight into view and flash it.
+  let flashed = $state<number | null>(null)
+  let arrived = '' // once per arrival, not again when a note is saved
+  $effect(() => {
+    const m = /^#h-(\d+)$/.exec(page.url.hash)
+    // The list renders once both the book and its highlights are in, whichever comes last.
+    if (!m || !hls || !book) return
+    const want = Number(m[1])
+    if (!hls.some((h) => h.id === want) || arrived === page.url.href) return
+    arrived = page.url.href
+    tick().then(() => {
+      const el = document.getElementById(`h-${want}`)
+      if (!el) return
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+      el.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' })
+      flashed = want
+      setTimeout(() => flashed === want && (flashed = null), 2000)
+    })
+  })
+
+  // A note on a highlight, written in place.
+  let editing = $state<number | null>(null)
+  let draft = $state('')
+  let savingNote = $state(false)
+  let noteField = $state<HTMLTextAreaElement | null>(null)
+  async function editNote(h: Highlight) {
+    editing = h.id
+    draft = h.note
+    await tick()
+    noteField?.focus({ preventScroll: true })
+    // The whole form, Save included, clear of the phone's bottom bar.
+    const form = noteField?.form
+    if (form) {
+      const below = form.getBoundingClientRect().bottom + parseFloat(getComputedStyle(form).scrollMarginBottom) - innerHeight
+      if (below > 0) scrollBy({ top: below })
+    }
+  }
+  async function saveNote(h: Highlight) {
+    if (savingNote) return
+    savingNote = true
+    try {
+      const saved = await updateHighlight(h.id, { note: draft })
+      hls = (hls ?? []).map((x) => (x.id === h.id ? saved : x))
+      editing = null
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      savingNote = false
     }
   }
 
@@ -223,18 +276,66 @@
         </h3>
         <ul class="mt-2 grid gap-3">
           {#each g.items as h (h.id)}
-            <li class="group rounded-lg border border-l-4 border-l-hl-yellow bg-card py-3 pr-2 pl-4" data-testid="book-highlight">
+            <li
+              id="h-{h.id}"
+              class={[
+                'group scroll-mt-24 rounded-lg border border-l-4 border-l-hl-yellow bg-card py-3 pr-2 pl-4 transition-shadow duration-700',
+                flashed === h.id && 'ring-2 ring-primary',
+              ]}
+              data-testid="book-highlight"
+            >
               <div class="flex items-start gap-2">
                 <p class="min-w-0 flex-1 font-serif text-lg leading-snug whitespace-pre-line">{h.text}</p>
                 <div class="flex shrink-0 items-center">
                   <Button variant="ghost" size="icon" class="size-9" aria-label="Copy highlight" onclick={() => copy(h)}>
                     {#if copied === h.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
                   </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-9 text-muted-foreground"
+                    aria-label={h.note ? 'Edit note' : 'Add a note'}
+                    title={h.note ? 'Edit note' : 'Add a note'}
+                    aria-expanded={editing === h.id}
+                    onclick={() => (editing === h.id ? (editing = null) : editNote(h))}
+                  >
+                    <NotebookPen class="size-4" />
+                  </Button>
                   <Button variant="ghost" size="icon" class="size-9 text-muted-foreground" aria-label="Delete highlight" onclick={() => (confirmHl = h)}>
                     <Trash2 class="size-4" />
                   </Button>
                 </div>
               </div>
+              {#if editing === h.id}
+                <form
+                  class="mt-2 mr-2 grid scroll-mb-28 gap-2 md:scroll-mb-6"
+                  onsubmit={(e) => {
+                    e.preventDefault()
+                    saveNote(h)
+                  }}
+                >
+                  <label for="note-{h.id}" class="sr-only">Note</label>
+                  <textarea
+                    id="note-{h.id}"
+                    bind:this={noteField}
+                    bind:value={draft}
+                    rows="3"
+                    maxlength={5000}
+                    placeholder="Your thoughts on this passage"
+                    class="w-full min-w-0 resize-y rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+                    onkeydown={(e) => {
+                      if (e.key === 'Escape') editing = null
+                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveNote(h)
+                    }}
+                  ></textarea>
+                  <div class="flex justify-end gap-2">
+                    <Button type="button" variant="ghost" class="h-10" onclick={() => (editing = null)}>Cancel</Button>
+                    <Button type="submit" class="h-10" disabled={savingNote}>{savingNote ? 'Saving…' : 'Save note'}</Button>
+                  </div>
+                </form>
+              {:else if h.note}
+                <p class="mt-2 mr-2 text-sm whitespace-pre-line text-muted-foreground" data-testid="highlight-note">{h.note}</p>
+              {/if}
             </li>
           {/each}
         </ul>

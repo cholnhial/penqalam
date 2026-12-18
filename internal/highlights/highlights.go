@@ -51,6 +51,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	user := s.auth.RequireUser
 	write := func(h http.HandlerFunc) http.HandlerFunc { return httpx.Guard(s.auth.Origin(), user(h)) }
 	mux.HandleFunc("GET /api/books/{id}/highlights", user(s.handleList))
+	mux.HandleFunc("GET /api/highlights/search", user(s.handleSearch))
 	mux.HandleFunc("POST /api/books/{id}/highlights", write(s.handleAdd))
 	mux.HandleFunc("PATCH /api/highlights/{id}", write(s.handlePatch))
 	mux.HandleFunc("DELETE /api/highlights/{id}", write(s.handleDelete))

@@ -22,3 +22,8 @@ export const updateHighlight = async (id: number, patch: { text?: string; pageNu
   (await api<{ highlight: Highlight }>('PATCH', `/highlights/${id}`, patch)).highlight
 
 export const deleteHighlight = (id: number) => api('DELETE', `/highlights/${id}`)
+
+export type SearchResult = Highlight & { book: { id: number; title: string; authors: string[] } }
+
+export const searchHighlights = (q: string) =>
+  api<{ results: SearchResult[]; total: number }>('GET', `/highlights/search?q=${encodeURIComponent(q)}`)

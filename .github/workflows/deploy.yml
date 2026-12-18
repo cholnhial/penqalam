@@ -112,7 +112,10 @@ jobs:
           test "$(code -b /tmp/jar -H "$J" -d '{"text":"A passage worth keeping.","pageNumber":"12","engine":"openrouter"}' $B/api/books/$BOOK/highlights)" = 201
           HL=$(grep -oE '"id":[0-9]+' /tmp/body | head -1 | cut -d: -f2)
           test "$(code -b /tmp/jar $B/api/books/$BOOK/highlights)" = 200 && grep -q '"pageNumber":"12"' /tmp/body
-          test "$(code -b /tmp/jar -H "$J" -X PATCH -d '{"pageNumber":"13"}' $B/api/highlights/$HL)" = 200 && grep -q '"pageNumber":"13"' /tmp/body
+          test "$(code -b /tmp/jar -H "$J" -X PATCH -d '{"pageNumber":"13","note":"Why it matters"}' $B/api/highlights/$HL)" = 200 && grep -q '"pageNumber":"13"' /tmp/body
+          # Search: by a word in the passage and one in the note; another word finds nothing.
+          test "$(code -b /tmp/jar "$B/api/highlights/search?q=WORTH+matters")" = 200 && grep -q '"total":1' /tmp/body && grep -q '"title":"CI Book"' /tmp/body
+          test "$(code -b /tmp/jar "$B/api/highlights/search?q=absent")" = 200 && grep -q '"total":0' /tmp/body
           test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"highlightCount":1' /tmp/body
           test "$(code -b /tmp/jar -H "$J" -X DELETE $B/api/highlights/$HL)" = 204
           test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"highlightCount":0' /tmp/body
