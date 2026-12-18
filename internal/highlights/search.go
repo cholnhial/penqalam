@@ -2,7 +2,6 @@ package highlights
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -73,7 +72,7 @@ func (s store) search(ctx context.Context, userID int64, ws []string, limit int)
 			return nil, 0, err
 		}
 		r.Book.ID = r.BookID
-		if json.Unmarshal([]byte(authors), &r.Book.Authors) != nil || r.Book.Authors == nil {
+		if r.Book.Authors = parseAuthors(authors); r.Book.Authors == nil {
 			r.Book.Authors = []string{}
 		}
 		if !matches(r, ws) {

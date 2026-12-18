@@ -12,6 +12,8 @@
   import Copy from '@lucide/svelte/icons/copy'
   import Check from '@lucide/svelte/icons/check'
   import NotebookPen from '@lucide/svelte/icons/notebook-pen'
+  import FileText from '@lucide/svelte/icons/file-text'
+  import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet'
   import BookCover from '$lib/components/BookCover.svelte'
   import EmptyState from '$lib/components/EmptyState.svelte'
   import { Button } from '$lib/components/ui/button'
@@ -196,6 +198,17 @@
         <DropdownMenu.Item onSelect={refresh} disabled={refreshing.has(book.id)}>
           <RefreshCw class="size-4" /> Refresh book info
         </DropdownMenu.Item>
+        <DropdownMenu.Separator />
+        {#each [{ format: 'md', label: 'Export as Markdown', icon: FileText }, { format: 'csv', label: 'Export as CSV', icon: FileSpreadsheet }] as x (x.format)}
+          <!-- A plain download link: the server names the file and sends it as an attachment. -->
+          <DropdownMenu.Item disabled={!count}>
+            {#snippet child({ props })}
+              <a {...props} href={count ? `/api/books/${book!.id}/export?format=${x.format}` : undefined} download>
+                <x.icon class="size-4" /> {x.label}
+              </a>
+            {/snippet}
+          </DropdownMenu.Item>
+        {/each}
         <DropdownMenu.Separator />
         <DropdownMenu.Item variant="destructive" onSelect={() => (confirmDelete = true)}>
           <Trash2 class="size-4" /> Delete book

@@ -8,6 +8,8 @@
   import CircleCheck from '@lucide/svelte/icons/circle-check'
   import Laptop from '@lucide/svelte/icons/laptop'
   import LogOut from '@lucide/svelte/icons/log-out'
+  import FileText from '@lucide/svelte/icons/file-text'
+  import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet'
   import Moon from '@lucide/svelte/icons/moon'
   import Sun from '@lucide/svelte/icons/sun'
   import { toast } from 'svelte-sonner'
@@ -202,6 +204,21 @@
       <span>With OpenRouter on, pages you capture are sent through OpenRouter to the model’s provider to be read, using your key and credit. Only providers that don’t keep pages or train on them are used, and Penqalam doesn’t keep the photos.</span>
     </p>
   {/if}
+</section>
+
+<section class="mt-10" aria-labelledby="export">
+  <h2 id="export" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">Your highlights</h2>
+  <p class="mt-3 text-muted-foreground">
+    Export every highlight and note, from every book: Markdown to read or keep in notes apps, CSV for spreadsheets.
+  </p>
+  <div class="mt-4 flex flex-wrap gap-3">
+    <Button href="/api/export?format=md" download variant="outline" class="h-11 px-4 text-base">
+      <FileText class="size-4" /> Export as Markdown
+    </Button>
+    <Button href="/api/export?format=csv" download variant="outline" class="h-11 px-4 text-base">
+      <FileSpreadsheet class="size-4" /> Export as CSV
+    </Button>
+  </div>
 </section>
 
 <section class="mt-10" aria-labelledby="account">

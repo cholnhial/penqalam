@@ -116,6 +116,11 @@ jobs:
           # Search: by a word in the passage and one in the note; another word finds nothing.
           test "$(code -b /tmp/jar "$B/api/highlights/search?q=WORTH+matters")" = 200 && grep -q '"total":1' /tmp/body && grep -q '"title":"CI Book"' /tmp/body
           test "$(code -b /tmp/jar "$B/api/highlights/search?q=absent")" = 200 && grep -q '"total":0' /tmp/body
+          # Export: the book as Markdown and everything as CSV, downloaded as named files.
+          test "$(code -b /tmp/jar -D /tmp/headers "$B/api/books/$BOOK/export?format=md")" = 200 && grep -q '^> A passage worth keeping.' /tmp/body && grep -q '^Note: Why it matters' /tmp/body
+          grep -qi 'content-disposition: attachment; filename="ci-book-highlights.md"' /tmp/headers
+          test "$(code -b /tmp/jar "$B/api/export?format=csv")" = 200 && grep -q 'CI Book,A. Writer,,13,A passage worth keeping.,Why it matters,' /tmp/body
+          test "$(code "$B/api/export")" = 401
           test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"highlightCount":1' /tmp/body
           test "$(code -b /tmp/jar -H "$J" -X DELETE $B/api/highlights/$HL)" = 204
           test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 200 && grep -q '"highlightCount":0' /tmp/body
