@@ -67,6 +67,8 @@ jobs:
             OPENROUTER_BASE_URL=http://127.0.0.1:9 ./$APP_NAME > $LOG 2>&1 &
           for i in $(seq 1 30); do curl -fsS -o /dev/null $B/api/health && break; sleep 1; done
           curl -fsS $B/api/health | grep -q "\"version\":\"${GITHUB_SHA::7}\""
+          # No community key in CI: health says the free reader is off.
+          curl -fsS $B/api/health | grep -q '"community":"off"'
           for path in / /favicon.svg /favicon.ico /apple-touch-icon.png /icon-512.png /site.webmanifest \
                       /og.png /og-square.png /fonts/Fraunces-VF.woff2 /logo/penqalam-lockup-stacked.svg \
                       /logo/penqalam-symbol.svg /_app/version.json /robots.txt /sitemap.xml /spa.html; do

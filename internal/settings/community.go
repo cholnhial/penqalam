@@ -79,6 +79,36 @@ func (c *Community) hasCredit(ctx context.Context) bool {
 	return !c.empty && (!c.known || c.left >= c.reserve)
 }
 
+// lowAt is the balance, in dollars, under which health reports the free reader's credit as low:
+// about 800 Haiku pages, time to top up before readers fall back to the phone.
+const lowAt = 2.0
+
+// status is the free reader's credit for /api/health: "ok", "low" (under $2), "empty" (under the
+// reserve, so pages go to readers' own keys or phones) or "unknown" (the balance can't be had).
+func (c *Community) status(ctx context.Context) string {
+	ok := c.hasCredit(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case !ok:
+		return "empty"
+	case !c.known:
+		return "unknown"
+	case c.left < lowAt:
+		return "low"
+	default:
+		return "ok"
+	}
+}
+
+// Health reports the free reader for /api/health, so an uptime monitor can watch its credit.
+func (s *Service) Health(ctx context.Context) map[string]string {
+	if s.community == nil {
+		return map[string]string{"community": "off"}
+	}
+	return map[string]string{"community": s.community.status(ctx)}
+}
+
 // spent takes a read's cost off the balance.
 func (c *Community) spent(cost float64) {
 	c.mu.Lock()

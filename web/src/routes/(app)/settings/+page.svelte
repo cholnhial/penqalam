@@ -18,6 +18,9 @@
   import { Input } from '$lib/components/ui/input'
   import { Label } from '$lib/components/ui/label'
   import Trash2 from '@lucide/svelte/icons/trash-2'
+  import Mail from '@lucide/svelte/icons/mail'
+  import Bug from '@lucide/svelte/icons/bug'
+  import { contact, repo } from '$lib/book/content'
   import * as AlertDialog from '$lib/components/ui/alert-dialog'
   import { listBooks } from '$lib/books'
   import { deleteAccount, session, signOut } from '$lib/session.svelte'
@@ -302,6 +305,19 @@
     </Button>
     <Button href="/api/export?format=csv" download variant="outline" class="h-11 px-4 text-base">
       <FileSpreadsheet class="size-4" /> Export as CSV
+    </Button>
+  </div>
+</section>
+
+<section class="mt-10" aria-labelledby="feedback">
+  <h2 id="feedback" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">Feedback</h2>
+  <p class="mt-3 text-muted-foreground">Something not working, or an idea? Penqalam is made by one person, and every note is read.</p>
+  <div class="mt-4 flex flex-wrap gap-3">
+    <Button href="mailto:{contact}?subject={encodeURIComponent('Penqalam feedback')}" variant="outline" class="h-11 px-4 text-base">
+      <Mail class="size-4" /> Email {contact}
+    </Button>
+    <Button href="{repo}/issues" target="_blank" rel="noopener" variant="outline" class="h-11 px-4 text-base">
+      <Bug class="size-4" /> Report on GitHub
     </Button>
   </div>
 </section>

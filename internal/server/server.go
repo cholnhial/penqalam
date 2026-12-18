@@ -3,12 +3,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"mime"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 )
 
 func init() {
@@ -27,21 +29,39 @@ type Sessions interface {
 	SignedIn(w http.ResponseWriter, r *http.Request) bool
 }
 
+// Reporter adds fields to /api/health (the settings service reports the free reader's credit).
+type Reporter interface {
+	Health(ctx context.Context) map[string]string
+}
+
 // New returns the app's handler. static is the built web app: index.html is the prerendered
 // book (the landing page) and spa.html the shell for every client-side route. version is
 // reported by /api/health.
 func New(static fs.FS, version string, apis ...API) http.Handler {
 	mux := http.NewServeMux()
 	var sessions Sessions
+	var reporters []Reporter
 	for _, api := range apis {
 		api.Routes(mux)
 		if s, ok := api.(Sessions); ok {
 			sessions = s
 		}
+		if rp, ok := api.(Reporter); ok {
+			reporters = append(reporters, rp)
+		}
 	}
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version})
+		out := map[string]string{}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		for _, rp := range reporters {
+			for k, v := range rp.Health(ctx) {
+				out[k] = v
+			}
+		}
+		out["status"], out["version"] = "ok", version // the server is up, whatever is reported
+		writeJSON(w, http.StatusOK, out)
 	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})

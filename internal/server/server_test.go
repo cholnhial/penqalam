@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,26 @@ func TestHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	if body["status"] != "ok" || body["version"] != "abc1234" {
+		t.Fatalf("body = %v", body)
+	}
+}
+
+// reporter is an API that adds to /api/health, as the settings service does for the free reader.
+type reporter struct{}
+
+func (reporter) Routes(*http.ServeMux) {}
+func (reporter) Health(context.Context) map[string]string {
+	return map[string]string{"community": "low", "status": "overridden?"}
+}
+
+func TestHealthReports(t *testing.T) {
+	rec := get(t, New(testFS, "abc1234", reporter{}), "/api/health")
+	var body map[string]string
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	// The server's own fields can't be overwritten: status says the server is up.
+	if body["community"] != "low" || body["status"] != "ok" || body["version"] != "abc1234" {
 		t.Fatalf("body = %v", body)
 	}
 }

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -220,4 +221,35 @@ func TestCommunityChoices(t *testing.T) {
 	if r.body["decoder"] != "openrouter" || r.reader()["hasKey"] != false {
 		t.Fatalf("after removing the key: %v", r.body)
 	}
+}
+
+func TestCommunityHealth(t *testing.T) {
+	off := newHarness(t)
+	if got := off.svc.Health(t.Context())["community"]; got != "off" {
+		t.Fatalf("off: %q", got)
+	}
+	h, cm := newCommunityHarness(t)
+	now := time.Now()
+	cm.now = func() time.Time { return now }
+	for _, c := range []struct {
+		credits float64
+		want    string
+	}{{10, "ok"}, {1.5, "low"}, {0.05, "empty"}} {
+		h.ai.set(func(f *fakeRouter) { f.credits = c.credits })
+		now = now.Add(time.Minute)
+		if got := h.svc.Health(t.Context())["community"]; got != c.want {
+			t.Errorf("$%v: %q, want %q", c.credits, got, c.want)
+		}
+	}
+	// When the balance can't be had, health says so rather than guessing.
+	blind := NewCommunity(commKey, failingBalance{})
+	if got := blind.status(t.Context()); got != "unknown" {
+		t.Fatalf("unknown balance: %q", got)
+	}
+}
+
+type failingBalance struct{}
+
+func (failingBalance) Balance(context.Context, string) (float64, error) {
+	return 0, decode.ErrTimeout
 }
