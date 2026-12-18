@@ -133,7 +133,10 @@
 
   function onpointerdown(e: PointerEvent) {
     if (e.button !== 0 || turn) return
-    if ((e.target as Element).closest('a, button, input, select, textarea, label')) return
+    // Links and buttons can start a drag too (Contents fills most of a phone page); a drag
+    // that turns swallows their click. Fields keep the pointer for themselves.
+    if ((e.target as Element).closest('input, select, textarea, label')) return
+    swallowClick = false
     drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dir: 1, turn: null, p: 0, t: e.timeStamp, v: 0 }
     nudger?.input(performance.now())
   }
@@ -150,6 +153,7 @@
       if (!t) return void (drag = null)
       drag.dir = dir
       drag.turn = t
+      swallowClick = true
       drag.p = t.progress
       bookEl?.setPointerCapture(e.pointerId)
     }
@@ -178,7 +182,17 @@
     animate(t, to, 180 + 420 * Math.abs(to - t.progress))
   }
 
+  // Set when a drag turns, cleared by the click that follows it (or the next press).
+  let swallowClick = false
+  function onclickcapture(e: MouseEvent) {
+    if (!swallowClick) return
+    swallowClick = false
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
   function tap(e: PointerEvent, d: Drag) {
+    if ((e.target as Element).closest('a, button')) return
     if (!bookEl || e.type !== 'pointerup' || Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > 8) return
     if (window.getSelection()?.toString()) return
     const r = bookEl.getBoundingClientRect()
@@ -297,6 +311,7 @@
       onpointermove={onpointermove}
       onpointerup={onpointerup}
       onpointercancel={onpointerup}
+      onclickcapture={onclickcapture}
       role="presentation"
     >
       {#if mode === 'spread'}
