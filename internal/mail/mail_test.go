@@ -105,6 +105,12 @@ func TestMessageIsValidMultipart(t *testing.T) {
 	if err != nil || subject != m.Subject {
 		t.Errorf("subject = %q, %v", subject, err)
 	}
+	// Mailjet rewrites links through its tracker and adds a pixel unless told not to.
+	for _, h := range []string{"X-Mailjet-TrackOpen", "X-Mailjet-TrackClick"} {
+		if got := parsed.Header.Get(h); got != "0" {
+			t.Errorf("%s = %q, want 0 (no tracking)", h, got)
+		}
+	}
 	if !strings.HasSuffix(parsed.Header.Get("Message-ID"), "@penqalam.com>") {
 		t.Errorf("Message-ID = %q", parsed.Header.Get("Message-ID"))
 	}

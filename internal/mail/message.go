@@ -58,6 +58,10 @@ func (m *Message) Bytes(now time.Time) ([]byte, error) {
 	header("Date", now.Format(time.RFC1123Z))
 	header("Message-ID", messageID(m.From.Address))
 	header("MIME-Version", "1.0")
+	// No open pixel and no link rewriting: the Privacy page promises no trackers,
+	// and verify/reset links must go straight to us. Other providers ignore these.
+	header("X-Mailjet-TrackOpen", "0")
+	header("X-Mailjet-TrackClick", "0")
 	header("Content-Type", `multipart/alternative; boundary="`+mw.Boundary()+`"`)
 	out.WriteString("\r\n")
 	out.Write(body.Bytes())
