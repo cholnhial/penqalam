@@ -32,6 +32,7 @@ const (
 type fakeOpenAI struct {
 	mu       sync.Mutex
 	status   int    // when set, /v1/responses fails with it
+	filtered bool   // when set, /v1/responses is cut short by OpenAI's content filter
 	code     string // error code sent with status
 	delay    time.Duration
 	requests []map[string]any // /v1/responses bodies
@@ -40,7 +41,7 @@ type fakeOpenAI struct {
 
 func (f *fakeOpenAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	status, code, delay := f.status, f.code, f.delay
+	status, code, delay, filtered := f.status, f.code, f.delay, f.filtered
 	f.auths = append(f.auths, r.Header.Get("Authorization"))
 	f.mu.Unlock()
 	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -72,6 +73,11 @@ func (f *fakeOpenAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if status != 0 {
 			w.WriteHeader(status)
 			io.WriteString(w, `{"error":{"code":"`+code+`"}}`)
+			return
+		}
+		if filtered {
+			// What OpenAI sends when its filter stops the answer: a partial, unparseable page.
+			io.WriteString(w, `{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[{"type":"message","content":[{"type":"output_text","text":"{\"running_head\":\"The Righteous"}]}]}`)
 			return
 		}
 		page := `{"running_head":"Taste Buds of the Righteous Mind","page_number":"135","rotation":90,"blocks":[` +
@@ -408,6 +414,10 @@ func TestDecodeErrors(t *testing.T) {
 		h.ai.set(func(f *fakeOpenAI) { f.status, f.code = tc.status, tc.code })
 		expect(t, h.do("POST", "/api/decode", photo(jpeg), c), tc.want, tc.err)
 	}
+	// OpenAI's safety filter stopping on a page's text is told apart from other failures.
+	h.ai.set(func(f *fakeOpenAI) { f.status = 0; f.filtered = true })
+	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 502, "openai_content_filter")
+	h.ai.set(func(f *fakeOpenAI) { f.filtered = false })
 	h.ai.set(func(f *fakeOpenAI) { f.status = 0; f.delay = time.Second })
 	h.openai.Timeout = 50 * time.Millisecond
 	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 504, "decode_timeout")

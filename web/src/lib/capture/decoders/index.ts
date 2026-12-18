@@ -20,6 +20,8 @@ export function whyFailed(e: unknown): string {
       return 'your OpenAI account is out of credit or busy'
     case 'openai_model':
       return "your key can't use the chosen model"
+    case 'openai_content_filter':
+      return 'its safety filter stopped on some of the text, and other models do the same'
     case 'decode_timeout':
       return 'no answer in time'
     case 'no_openai_key':

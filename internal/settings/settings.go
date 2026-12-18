@@ -360,6 +360,8 @@ func explain(err error) (int, string, string) {
 		return http.StatusBadGateway, "openai_quota", "Your OpenAI account is out of credit or busy."
 	case errors.Is(err, decode.ErrModel):
 		return http.StatusBadGateway, "openai_model", "Your OpenAI key can't use the chosen model."
+	case errors.Is(err, decode.ErrFiltered):
+		return http.StatusBadGateway, "openai_content_filter", "OpenAI's safety filter stopped on some of this page's text."
 	case errors.Is(err, decode.ErrTimeout), errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout, "decode_timeout", "OpenAI didn't answer in time."
 	default:

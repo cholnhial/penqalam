@@ -268,6 +268,9 @@ func (o *OpenAI) Decode(ctx context.Context, jpeg []byte, opts Options) (*Page, 
 		if resp.IncompleteDetails != nil {
 			reason = resp.IncompleteDetails.Reason
 		}
+		if reason == "content_filter" {
+			return nil, ErrFiltered
+		}
 		return nil, fmt.Errorf("%w: answer cut short (%s)", ErrFailed, reason)
 	}
 	var text string
