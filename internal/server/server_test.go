@@ -10,7 +10,8 @@ import (
 )
 
 var testFS = fstest.MapFS{
-	"index.html":                        {Data: []byte("<!doctype html><title>Penqalam</title>")},
+	"index.html":                        {Data: []byte("<!doctype html><title>The book</title>")},
+	"spa.html":                          {Data: []byte("<!doctype html><title>Penqalam</title>")},
 	"favicon.svg":                       {Data: []byte("<svg></svg>")},
 	"_app/immutable/entry/start.abc.js": {Data: []byte("console.log(1)")},
 	"ocr/7.0.0/worker.min.js":           {Data: []byte("worker")},
@@ -51,8 +52,9 @@ func TestStatic(t *testing.T) {
 		path, wantBody, wantCache string
 		wantCode                  int
 	}{
-		{"/", "<title>Penqalam", "no-cache", 200},
-		{"/index.html", "<title>Penqalam", "no-cache", 200},
+		{"/", "<title>The book", "no-cache, private", 200}, // signed out: the book
+		{"/index.html", "<title>The book", "no-cache, private", 200},
+		{"/spa.html", "<title>Penqalam", "no-cache", 200},
 		{"/library", "<title>Penqalam", "no-cache", 200},             // client-side route
 		{"/books/42/highlights", "<title>Penqalam", "no-cache", 200}, // nested client-side route
 		{"/favicon.svg", "<svg>", "public, max-age=3600", 200},
@@ -75,6 +77,42 @@ func TestStatic(t *testing.T) {
 				t.Fatalf("Cache-Control = %q, want %q", rec.Header().Get("Cache-Control"), tc.wantCache)
 			}
 		})
+	}
+}
+
+// fakeSessions is signed in when the request carries the cookie "s".
+type fakeSessions struct{}
+
+func (fakeSessions) Routes(*http.ServeMux) {}
+func (fakeSessions) SignedIn(_ http.ResponseWriter, r *http.Request) bool {
+	_, err := r.Cookie("s")
+	return err == nil
+}
+
+func TestHome(t *testing.T) {
+	h := New(testFS, "dev", fakeSessions{})
+	do := func(target string, signedIn bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		if signedIn {
+			req.AddCookie(&http.Cookie{Name: "s", Value: "1"})
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("/", false); rec.Code != 200 || !strings.Contains(rec.Body.String(), "The book") || rec.Header().Get("Vary") != "Cookie" {
+		t.Fatalf("signed out: %d %q vary=%q", rec.Code, rec.Body.String(), rec.Header().Get("Vary"))
+	}
+	if rec := do("/", true); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/library" || rec.Header().Get("Vary") != "Cookie" {
+		t.Fatalf("signed in: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	// Asking for a page of the book (Terms, Privacy) shows it even when signed in.
+	if rec := do("/?read=terms", true); rec.Code != 200 || !strings.Contains(rec.Body.String(), "The book") {
+		t.Fatalf("signed in, read=terms: %d", rec.Code)
+	}
+	// The app's own routes get the shell either way.
+	if rec := do("/library", true); rec.Code != 200 || !strings.Contains(rec.Body.String(), "<title>Penqalam") {
+		t.Fatalf("library: %d %q", rec.Code, rec.Body.String())
 	}
 }
 

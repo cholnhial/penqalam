@@ -5,8 +5,10 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte'
 export default {
   preprocess: vitePreprocess(),
   kit: {
-    // A static single-page app: the Go binary embeds dist/ and serves index.html for every
-    // client-side route.
-    adapter: adapter({ pages: 'dist', assets: 'dist', fallback: 'index.html', strict: true }),
+    // A static single-page app with one prerendered page: the book at / is real HTML
+    // (index.html) for visitors and search engines; every other route is client-rendered from
+    // the spa.html shell, which the Go binary serves for client-side routes.
+    adapter: adapter({ pages: 'dist', assets: 'dist', fallback: 'spa.html', strict: true }),
+    prerender: { entries: ['/'], crawl: false },
   },
 }

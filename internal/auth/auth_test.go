@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -77,6 +78,7 @@ type harness struct {
 	svc   *Service
 	mail  *captureMailer
 	clock *clock
+	db    *sql.DB
 }
 
 var cheap = PasswordParams{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
@@ -96,7 +98,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	mux := http.NewServeMux()
 	svc.Routes(mux)
-	return &harness{t: t, h: mux, svc: svc, mail: m, clock: c}
+	return &harness{t: t, h: mux, svc: svc, mail: m, clock: c, db: d}
 }
 
 type resp struct {

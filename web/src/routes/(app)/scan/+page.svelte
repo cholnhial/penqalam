@@ -408,7 +408,7 @@
 
     <div class="absolute inset-x-4 top-[max(1rem,env(safe-area-inset-top))] flex justify-between">
       <Button
-        href="/"
+        href="/library"
         variant="ghost"
         size="icon"
         class="size-11 rounded-full bg-black/40 text-white hover:bg-black/60 hover:text-white"
@@ -506,7 +506,7 @@
           <h1 class="font-serif text-xl font-semibold">Book not found</h1>
           <p class="mt-1 text-muted-foreground">We couldn't find ISBN {view.isbn} in the book catalogs.</p>
           <div class="mt-5 grid gap-2">
-            <Button href="/?add" class="h-11 text-base">Search by title</Button>
+            <Button href="/library?add" class="h-11 text-base">Search by title</Button>
             <Button variant="outline" class="h-11 text-base" onclick={start}>Scan another</Button>
           </div>
         {:else if view.kind === 'down'}
@@ -533,14 +533,14 @@
           <div class="mt-5 grid gap-2">
             {#if view.denied}<Button class="h-11 text-base" onclick={start}>Try again</Button>{/if}
             <Button variant="outline" class="h-11 text-base" onclick={typeISBN}>Type the ISBN</Button>
-            <Button href="/?add" variant="outline" class="h-11 text-base">Search by title instead</Button>
+            <Button href="/library?add" variant="outline" class="h-11 text-base">Search by title instead</Button>
           </div>
         {:else if view.kind === 'error'}
           <p class="text-destructive" role="alert">{view.message}</p>
           <div class="mt-5 grid gap-2">
             <Button class="h-11 text-base" onclick={start}>Try again</Button>
             <Button variant="outline" class="h-11 text-base" onclick={typeISBN}>Type the ISBN</Button>
-            <Button href="/?add" variant="outline" class="h-11 text-base">Search by title instead</Button>
+            <Button href="/library?add" variant="outline" class="h-11 text-base">Search by title instead</Button>
           </div>
         {/if}
       </div>

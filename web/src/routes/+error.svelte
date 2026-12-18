@@ -16,6 +16,6 @@
       <h1 class="mt-6 font-serif text-3xl font-semibold">Something went wrong</h1>
       <p class="mt-2 text-muted-foreground">{page.error?.message ?? 'Try again in a moment.'}</p>
     {/if}
-    <Button href="/" class="mt-6 h-11 px-5 text-base">Go to your library</Button>
+    <Button href="/library" class="mt-6 h-11 px-5 text-base">Go to your library</Button>
   </div>
 </main>

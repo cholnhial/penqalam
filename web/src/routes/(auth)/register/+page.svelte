@@ -51,6 +51,11 @@
     </p>
   {/if}
   <Button type="submit" class="h-11 text-base" disabled={busy}>{busy ? 'Creating your account…' : 'Create account'}</Button>
+  <p class="text-sm text-muted-foreground">
+    By creating an account you agree to the
+    <a class="font-medium text-foreground underline underline-offset-4" href="/?read=terms">Terms</a>
+    and <a class="font-medium text-foreground underline underline-offset-4" href="/?read=privacy">Privacy</a>.
+  </p>
 </form>
 
 <p class="mt-6 text-sm text-muted-foreground">

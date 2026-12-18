@@ -29,14 +29,27 @@ export async function signOut() {
   try {
     await api('POST', '/auth/logout')
   } finally {
-    session.user = null
-    session.loaded = true
-    // The page open in Capture belongs to this reader.
-    await import('./capture/current.svelte').then((m) => m.clearCurrent()).catch(() => {})
+    await forget()
   }
+}
+
+/**
+ * Erase the account and everything in it. `email` must be the account's email, typed again as
+ * confirmation. The server ends every session; this forgets the reader here too.
+ */
+export async function deleteAccount(email: string) {
+  await api('POST', '/auth/delete-account', { email })
+  await forget()
+}
+
+async function forget() {
+  session.user = null
+  session.loaded = true
+  // The page open in Capture belongs to this reader.
+  await import('./capture/current.svelte').then((m) => m.clearCurrent()).catch(() => {})
 }
 
 /** For load functions of pages that only make sense signed out (login, register). */
 export async function redirectIfSignedIn() {
-  if (await loadSession()) redirect(307, '/')
+  if (await loadSession()) redirect(307, '/library')
 }

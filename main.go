@@ -119,7 +119,7 @@ func main() {
 		Addr:              addr,
 		Handler:           server.New(static, version, authSvc, booksSvc, highlightsSvc, settingsSvc),
 		ReadHeaderTimeout: 10 * time.Second,
-		// Long enough to upload a page photo and wait for OpenAI to read it (up to 55 s, inside
+		// Long enough to upload a page photo and wait for OpenRouter to read it (up to 55 s, inside
 		// nginx's 60 s proxy_read_timeout).
 		ReadTimeout:  60 * time.Second,
 		WriteTimeout: 120 * time.Second,

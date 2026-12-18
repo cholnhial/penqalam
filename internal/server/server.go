@@ -21,12 +21,23 @@ type API interface {
 	Routes(mux *http.ServeMux)
 }
 
-// New returns the app's handler. static is the built web app (index.html at its root);
-// version is reported by /api/health.
+// Sessions tells whether a request comes from a signed-in reader. *auth.Service is one; New
+// finds it among the APIs to decide what / serves.
+type Sessions interface {
+	SignedIn(w http.ResponseWriter, r *http.Request) bool
+}
+
+// New returns the app's handler. static is the built web app: index.html is the prerendered
+// book (the landing page) and spa.html the shell for every client-side route. version is
+// reported by /api/health.
 func New(static fs.FS, version string, apis ...API) http.Handler {
 	mux := http.NewServeMux()
+	var sessions Sessions
 	for _, api := range apis {
 		api.Routes(mux)
+		if s, ok := api.(Sessions); ok {
+			sessions = s
+		}
 	}
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -35,14 +46,16 @@ func New(static fs.FS, version string, apis ...API) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
-	mux.Handle("/", spa(static))
+	mux.Handle("/", spa(static, sessions))
 
 	return securityHeaders(mux)
 }
 
-// spa serves files from static. Unknown paths without a file extension are client-side routes
-// and get index.html; unknown paths with one (a missing script, image, font) are a real 404.
-func spa(static fs.FS) http.Handler {
+// spa serves files from static. / is the book for newcomers; a signed-in reader is sent to
+// their library unless they asked for a page of the book (/?read=terms). Unknown paths without
+// a file extension are client-side routes and get spa.html; unknown paths with one (a missing
+// script, image, font) are a real 404.
+func spa(static fs.FS, sessions Sessions) http.Handler {
 	files := http.FileServerFS(static)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +67,18 @@ func spa(static fs.FS) http.Handler {
 
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if name == "" || name == "index.html" {
-			serveIndex(w, r, static)
+			// What / shows depends on the session cookie, so caches must keep them apart.
+			w.Header().Set("Vary", "Cookie")
+			if r.URL.RawQuery == "" && sessions != nil && sessions.SignedIn(w, r) {
+				w.Header().Set("Cache-Control", "no-cache, private")
+				http.Redirect(w, r, "/library", http.StatusFound)
+				return
+			}
+			serveHTML(w, r, static, "index.html", "no-cache, private")
+			return
+		}
+		if name == "spa.html" {
+			serveHTML(w, r, static, "spa.html", "no-cache")
 			return
 		}
 
@@ -78,20 +102,20 @@ func spa(static fs.FS) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		serveIndex(w, r, static)
+		serveHTML(w, r, static, "spa.html", "no-cache")
 	})
 }
 
-// serveIndex sends the app shell. It is always revalidated, so a deploy shows up at once:
+// serveHTML sends a page of the app. It is always revalidated, so a deploy shows up at once:
 // it names the new hashed assets.
-func serveIndex(w http.ResponseWriter, r *http.Request, static fs.FS) {
-	data, err := fs.ReadFile(static, "index.html")
+func serveHTML(w http.ResponseWriter, r *http.Request, static fs.FS, name, cache string) {
+	data, err := fs.ReadFile(static, name)
 	if err != nil {
 		http.Error(w, "web app not built", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", cache)
 	if r.Method == http.MethodHead {
 		return
 	}

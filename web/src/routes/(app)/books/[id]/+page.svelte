@@ -168,7 +168,7 @@
       await deleteBook(book.id)
       toast(`Deleted "${book.title}".`)
       confirmDelete = false
-      await goto('/')
+      await goto('/library')
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -182,7 +182,7 @@
 <svelte:head><title>{book ? book.title : 'Book'} · Penqalam</title></svelte:head>
 
 <div class="flex items-center justify-between">
-  <Button href="/" variant="ghost" class="-ml-3 h-11 gap-2 px-3 text-muted-foreground">
+  <Button href="/library" variant="ghost" class="-ml-3 h-11 gap-2 px-3 text-muted-foreground">
     <ArrowLeft class="size-4" /> Library
   </Button>
   {#if book}
@@ -221,7 +221,7 @@
 {#if error?.notFound}
   <EmptyState title="Book not found">
     <p>This book isn't in your library. It may have been deleted.</p>
-    <Button href="/" class="mt-6 h-11 px-5">Back to Library</Button>
+    <Button href="/library" class="mt-6 h-11 px-5">Back to Library</Button>
   </EmptyState>
 {:else if error}
   <p class="mt-8 text-destructive" role="alert">{error.message}</p>

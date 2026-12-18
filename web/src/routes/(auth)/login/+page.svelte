@@ -27,8 +27,8 @@
 
   // Only same-site paths, so a crafted link can't send someone elsewhere after login.
   function nextPath() {
-    const next = params.get('next') ?? '/'
-    return next.startsWith('/') && !next.startsWith('//') ? next : '/'
+    const next = params.get('next') ?? '/library'
+    return next.startsWith('/') && !next.startsWith('//') ? next : '/library'
   }
 
   async function submit(e: SubmitEvent) {

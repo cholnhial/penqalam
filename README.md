@@ -3,8 +3,8 @@
 *memories in ink* — capture the highlights and notes from the physical books you read.
 
 A browser app (installable PWA) served by one Go binary with the Svelte frontend embedded.
-Design notes, brand and logo sources live outside this repo, in the `ideas/book-highlights`
-notes folder.
+It runs free at [penqalam.com](https://penqalam.com), and you can run your own (below).
+Licensed under the [GNU AGPL-3.0](LICENSE).
 
 ## Stack
 - **Backend:** Go, single static binary (`CGO_ENABLED=0`), SQLite through the pure-Go
@@ -13,7 +13,8 @@ notes folder.
   - `internal/auth`: register, confirm email, log in/out, password reset, sessions.
   - `internal/mail`: SMTP and email templates.
   - `internal/server`: routes and the embedded single-page app.
-- **Frontend:** SvelteKit 2 in SPA mode (adapter-static, no SSR) + Tailwind CSS v4 +
+- **Frontend:** SvelteKit 2 as a single-page app (adapter-static), with one prerendered page,
+  the book at `/` (below) + Tailwind CSS v4 +
   shadcn-svelte components (copied into `web/src/lib/components/ui`, restyled through the brand
   tokens in `web/src/app.css`). Built into `web/dist` and embedded via `web/embed.go`.
 
@@ -42,6 +43,7 @@ Environment:
 | `APP_BASE_URL` | `https://penqalam.com` | links in emails, the only Origin allowed on API writes, and `Secure` cookies when https |
 | `GOOGLE_BOOKS_API_KEY` | unset | enables Google Books as the second book catalog; without it only Open Library is used |
 | `OPENLIBRARY_BASE_URL`, `OPENLIBRARY_COVERS_URL`, `GOOGLE_BOOKS_BASE_URL`, `GOOGLE_BOOKS_COVERS_URL` | the public APIs | for tests (CI points Open Library at a closed port) |
+| `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | for tests (a fake OpenRouter) |
 
 ## Accounts
 Email + password. A new account must confirm its email before it can log in; login with the
@@ -52,7 +54,12 @@ when used). Login, registration and email requests are rate-limited per IP, and 
 at most one email per minute per kind.
 
 API (`/api/auth/…`, JSON): `register`, `login`, `logout`, `me`, `verify`, `resend-verification`,
-`forgot-password`, `reset-password`. Errors are `{"error": "<code>", "message": "<for people>"}`.
+`forgot-password`, `reset-password`, `delete-account`. Errors are `{"error": "<code>", "message": "<for people>"}`.
+
+**Delete account** (Settings) takes `{"email"}`, which must match the signed-in account
+(`400 email_mismatch` otherwise), and deletes the user row; every table cascades from it, so
+books, highlights, settings (with the sealed key), sessions and email tokens go with it. Nightly
+backups age out within 14 days.
 
 ## Books
 Add a book by scanning its barcode (the phone camera reads the EAN-13 on the back; the
@@ -77,11 +84,11 @@ API (`/api/…`, signed in): `GET catalog/search?q=`, `GET catalog/isbn/{isbn}`,
 ## Capture
 `/capture` photographs a page and reads it, as taken (nothing cropped or painted out), into a digital page (`PageDoc`: blocks of styled text, like an ebook).
 Decoders are pluggable (`web/src/lib/capture/decoders/`, and `internal/decode` on the server):
-- **OpenAI**, with the reader's own key from Settings: the server sends the page to the Responses API with a prompt that transcribes it in the book's own format and style (`internal/decode/openai.go`). Keys are sealed with AES-256-GCM under `DATA_DIR/secret.key` (`internal/secret`) and only the last 4 characters are shown. `OPENAI_BASE_URL` points the server at a fake for tests.
-- **Tesseract.js on the device**: used when there's no key, and as the fallback when OpenAI fails. It reads a grey copy with the light evened out (`light.ts`), turned upright if the photo is sideways (`orient.ts`), and drops words outside the page's main column (`layout.ts`).
+- **OpenRouter**, with the reader's own key from Settings: the server sends the page to the model the reader chose from a benchmarked list, through providers that don't keep or train on prompts, with a prompt that transcribes it in the book's own format and style (`internal/decode/openrouter.go`). Keys are sealed with AES-256-GCM under `DATA_DIR/secret.key` (`internal/secret`) and only the last 4 characters are shown. `OPENROUTER_BASE_URL` points the server at a fake for tests.
+- **Tesseract.js on the device**: used when there's no key, and as the fallback when OpenRouter fails. It reads a grey copy with the light evened out (`light.ts`), turned upright if the photo is sideways (`orient.ts`), and drops words outside the page's main column (`layout.ts`).
 
 The page is shown as text and highlighted like an e-reader: long-press a word, drag the two marks, **Highlight**. The image, layout and page code is in `web/src/lib/capture/` (unit-tested with Vitest, `npm test`) and the reading view in `web/src/lib/components/PageText.svelte`.
-An opt-in live test reads real photos with OpenAI: `OPENAI_API_KEY=… PENQALAM_LIVE_IMAGES=page.jpg go test ./internal/decode -run Live -v`.
+An opt-in live test reads real photos with OpenRouter: `OPENROUTER_API_KEY=… PENQALAM_LIVE_IMAGES=page.jpg go test ./internal/decode -run Live -v`.
 The OCR engine and English model are copied from `node_modules` into `web/static/ocr/<versions>/` at build time (`web/ocr.config.js`).
 They are served by Penqalam with permanent caching; nothing is fetched from a CDN, and the photo is not uploaded.
 
@@ -93,6 +100,40 @@ The server keeps only the highlight: no page photo and no page text. The open pa
 
 API (`/api/…`, signed in): `GET books/{id}/highlights` (sorted by page, then by time), `POST books/{id}/highlights` (`{text, pageNumber, engine}` → 201), `PATCH highlights/{id}` (`{text?, pageNumber?, note?}`), `DELETE highlights/{id}` (204).
 Text is 1–5,000 characters, the page number up to 20 and the note up to 5,000 (`400 invalid`). Another reader's book or highlight is `404 not_found`. Writes are limited to 120 per reader, refilled at 2 a second (`429`). Deleting a book deletes its highlights; `GET books` and `GET books/{id}` report `highlightCount`.
+
+## The book (landing page)
+Signed-out visitors to `/` get the Penqalam book: the landing page drawn as a book whose pages
+turn in 3D (two-page spreads on a wide screen, one page at a time on a phone; drag, scroll, arrow
+keys or the contents). It is the one prerendered page (`web/src/routes/+page.ts`), so search
+engines read real HTML; the rest of the app is client-rendered from `spa.html`. The Go server
+sends signed-in readers from `/` to `/library` unless the link asks for a chapter
+(`/?read=privacy`, `/?read=terms`), and marks the answer `Vary: Cookie`, `Cache-Control: no-cache, private`.
+The copy, including Privacy and Terms, is in `web/src/lib/book/content.ts`; the turning logic
+in `flip.ts` and the page layout in `pages.ts` (both unit-tested); the screenshots in `shots/`.
+
+## Run your own Penqalam
+Penqalam is one binary and one SQLite file, so it runs on any small Linux server.
+
+1. **Build** (Go and Node as above):
+   ```bash
+   make build     # web/ is built and embedded → ./penqalam
+   ```
+   or by hand: `cd web && npm ci && npm run build && cd .. && CGO_ENABLED=0 go build -o penqalam .`
+2. **Configure** with the environment variables above. At least set `APP_BASE_URL` to the
+   address people will use (it's the only Origin the API accepts, and decides `Secure` cookies)
+   and `DATA_DIR` to a directory the server can write. Without `MAIL_HOST`, confirmation and
+   reset emails are printed to the log, which is enough for a server just for you: copy the
+   link from the log.
+3. **Run** it behind a reverse proxy that terminates HTTPS. `deploy/penqalam.service` is a
+   hardened systemd unit and `deploy/nginx/penqalam.com.conf` an nginx block to adapt (change
+   the server name and port). `penqalam backup` with `deploy/penqalam-backup.{service,timer}`
+   keeps nightly snapshots.
+4. **Reading pages:** each reader adds their own OpenRouter key in Settings; without one, pages
+   are read on the phone. Nothing else needs an account anywhere. `GOOGLE_BOOKS_API_KEY` is
+   optional and adds a second book catalog.
+
+The landing page, Privacy and Terms describe penqalam.com; edit `web/src/lib/book/content.ts`
+for your own server.
 
 ## Backups
 `penqalam backup` writes a consistent snapshot of the database (`VACUUM INTO`, safe while the
@@ -142,3 +183,7 @@ Repository setup: an environment named **Deployment** with the secrets `SSH_HOST
 the certificate on the first deploy after its DNS record exists.
 
 Rollback: the previous binary is kept as `/opt/penqalam/penqalam.prev`.
+
+## Licence
+Penqalam is free software under the [GNU Affero General Public License v3.0](LICENSE). If you
+run a modified version for others over a network, you must offer them its source.

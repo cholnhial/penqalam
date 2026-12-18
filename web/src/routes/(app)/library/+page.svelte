@@ -30,10 +30,10 @@
 
   onMount(async () => {
     if (localStorage.getItem('libraryView') === 'list') view = 'list'
-    // /?add opens the add-a-book sheet (the scanner's "Search by title" lands here).
+    // /library?add opens the add-a-book sheet (the scanner's "Search by title" lands here).
     if (page.url.searchParams.has('add')) {
       adding = true
-      replaceState('/', {})
+      replaceState('/library', {})
     }
     try {
       const r = await listBooks()

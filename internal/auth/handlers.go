@@ -118,6 +118,33 @@ func (s *Service) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleDeleteAccount erases the signed-in reader's account and everything in it (sessions,
+// books, highlights, settings with the sealed key: all cascade from users). The reader types
+// their email to confirm.
+func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
+	if !s.limit(w, r, "delete", 2*time.Second, 5) {
+		return
+	}
+	var in struct {
+		Email string `json:"email"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	u := UserFrom(r.Context())
+	if email, ok := normalizeEmail(in.Email); !ok || email != u.Email {
+		httpx.Error(w, http.StatusBadRequest, "email_mismatch", "That isn't the email on this account.")
+		return
+	}
+	if err := s.store.deleteUser(r.Context(), u.ID); err != nil {
+		httpx.Internal(w, "auth: delete account", err)
+		return
+	}
+	log.Printf("auth: account %d deleted", u.ID)
+	s.clearCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Service) handleMe(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"user": toJSON(UserFrom(r.Context()))})
 }

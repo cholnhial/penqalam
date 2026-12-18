@@ -13,7 +13,7 @@
   let { children }: { children: Snippet } = $props()
 
   const current = (href: string) =>
-    href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href)
+    page.url.pathname.startsWith(href)
 </script>
 
 <!-- Desktop rail -->
@@ -21,11 +21,11 @@
   aria-label="Main"
   class="fixed inset-y-0 left-0 z-20 hidden w-16 flex-col items-center gap-2 border-r bg-card py-4 md:flex"
 >
-  <a href="/" class="mb-4 grid size-10 place-items-center rounded-lg" aria-label="Penqalam, Library">
+  <a href="/library" class="mb-4 grid size-10 place-items-center rounded-lg" aria-label="Penqalam, Library">
     <Logo class="h-auto w-8" alt="" />
   </a>
   {#each [
-    { href: '/', label: 'Library', icon: LibraryBig },
+    { href: '/library', label: 'Library', icon: LibraryBig },
     { href: '/search', label: 'Search', icon: Search },
   ] as item (item.href)}
     <a
@@ -61,8 +61,8 @@
   class="fixed inset-x-0 bottom-0 z-20 grid grid-cols-[1fr_auto_1fr] items-end border-t bg-card px-6 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden"
 >
   <a
-    href="/"
-    aria-current={current('/') ? 'page' : undefined}
+    href="/library"
+    aria-current={current('/library') ? 'page' : undefined}
     class="grid min-h-11 justify-items-center gap-1 text-xs font-semibold text-muted-foreground aria-[current=page]:text-primary"
   >
     <LibraryBig class="size-5" />Library

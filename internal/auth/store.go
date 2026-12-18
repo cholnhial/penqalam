@@ -94,6 +94,13 @@ func (s store) extendSession(ctx context.Context, hash []byte, expires time.Time
 	return err
 }
 
+// deleteUser removes the user; their sessions, tokens, books, highlights and settings go with
+// them (ON DELETE CASCADE, with foreign keys on).
+func (s store) deleteUser(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+	return err
+}
+
 func (s store) deleteSession(ctx context.Context, hash []byte) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, hash)
 	return err

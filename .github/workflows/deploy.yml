@@ -69,11 +69,11 @@ jobs:
           curl -fsS $B/api/health | grep -q "\"version\":\"${GITHUB_SHA::7}\""
           for path in / /favicon.svg /favicon.ico /apple-touch-icon.png /icon-512.png /site.webmanifest \
                       /og.png /og-square.png /fonts/Fraunces-VF.woff2 /logo/penqalam-lockup-stacked.svg \
-                      /logo/penqalam-symbol.svg /_app/version.json; do
+                      /logo/penqalam-symbol.svg /_app/version.json /robots.txt /sitemap.xml /spa.html; do
             curl -fsS -o /dev/null "$B$path"
           done
           # Every hashed asset the page links is served, and cached for good.
-          ASSETS=$(curl -fsS $B/ | grep -oE '/_app/immutable/[^"]+' | sort -u)
+          ASSETS=$(curl -fsS $B/ $B/library | grep -oE '/_app/immutable/[A-Za-z0-9._/-]+' | sort -u)
           test -n "$ASSETS"
           for asset in $ASSETS; do curl -fsS -o /dev/null "$B$asset"; done
           curl -fsSI "$B$(echo "$ASSETS" | head -1)" | grep -qi '^cache-control: public, max-age=31536000, immutable'
@@ -83,9 +83,17 @@ jobs:
             curl -fsS -o /dev/null "$B/ocr/$OCR/$f"
           done
           curl -fsSI "$B/ocr/$OCR/eng.traineddata.gz" | grep -qi '^cache-control: public, max-age=31536000, immutable'
-          # Client-side routes get the app shell; the shell is never cached without checking.
-          curl -fsS $B/library | grep -q 'sveltekit'
-          curl -fsSI $B/ | grep -qi '^cache-control: no-cache'
+          # Signed out, / is the prerendered book, with its words and tags in the HTML; it depends
+          # on the cookie, so it is private and never cached without checking.
+          curl -fsS $B/ > /tmp/home
+          grep -q 'Leave the highlighter on the desk' /tmp/home && grep -q 'Fair use, so it stays free' /tmp/home
+          grep -q '<link rel="canonical" href="https://penqalam.com/"' /tmp/home && grep -q 'application/ld+json' /tmp/home
+          curl -fsSI $B/ | grep -qi '^cache-control: no-cache, private' && curl -fsSI $B/ | grep -qi '^vary: cookie'
+          curl -fsS $B/robots.txt | grep -q 'Sitemap: https://penqalam.com/sitemap.xml'
+          # Client-side routes get the app shell, not the book; the shell is never cached without checking.
+          curl -fsS $B/library > /tmp/shell
+          grep -q 'sveltekit' /tmp/shell && ! grep -q 'Leave the highlighter' /tmp/shell
+          curl -fsSI $B/library | grep -qi '^cache-control: no-cache'
           test "$(curl -s -o /dev/null -w '%{http_code}' $B/missing.js)" = 404
 
           # Accounts: register → unconfirmed login refused → confirm → login → me → logout.
@@ -99,6 +107,9 @@ jobs:
           test "$(code -H "$J" -d "{\"token\":\"$TOKEN\"}" $B/api/auth/verify)" = 200
           test "$(code -c /tmp/jar -H "$J" -d "$CREDS" $B/api/auth/login)" = 200
           test "$(code -b /tmp/jar $B/api/auth/me)" = 200 && grep -q '"emailVerified":true' /tmp/body
+          # Signed in, / goes to the library, unless the link opens a chapter of the book.
+          test "$(code -b /tmp/jar -D /tmp/headers $B/)" = 302 && grep -qi '^location: /library' /tmp/headers
+          test "$(code -b /tmp/jar "$B/?read=terms")" = 200 && grep -q 'Fair use, so it stays free' /tmp/body
 
           # Books, with the catalogs down: empty library → search says unavailable → add by
           # hand → open → refresh still unavailable (book keeps its missing info) → delete.
@@ -141,6 +152,20 @@ jobs:
           test "$(code -b /tmp/jar -c /tmp/jar -X POST $B/api/auth/logout)" = 204
           test "$(code -b /tmp/jar $B/api/auth/me)" = 401
           test "$(code -H "$J" -H 'Origin: https://evil.example' -d "$CREDS" $B/api/auth/login)" = 403
+
+          # Delete account: a throwaway account with a book; the wrong email is refused, the right
+          # one erases it, its session dies and it can't log in again.
+          GONE='{"email":"ci-delete@example.com","password":"ci password"}'
+          test "$(code -H "$J" -d "$GONE" $B/api/auth/register)" = 201
+          TOKEN=$(grep -oE 'verify\?token=[A-Za-z0-9_-]+' $LOG | tail -1 | cut -d= -f2)
+          test "$(code -H "$J" -d "{\"token\":\"$TOKEN\"}" $B/api/auth/verify)" = 200
+          test "$(code -c /tmp/gone -H "$J" -d "$GONE" $B/api/auth/login)" = 200
+          test "$(code -b /tmp/gone -H "$J" -d '{"manual":{"title":"Gone Book","author":"A. Writer"}}' $B/api/books)" = 201
+          test "$(code -b /tmp/gone -H "$J" -d '{"email":"ci@example.com"}' $B/api/auth/delete-account)" = 400 && grep -q email_mismatch /tmp/body
+          test "$(code -b /tmp/gone -c /tmp/gone -H "$J" -d '{"email":" CI-Delete@example.com "}' $B/api/auth/delete-account)" = 204
+          test "$(code -b /tmp/gone $B/api/auth/me)" = 401
+          test "$(code -H "$J" -d "$GONE" $B/api/auth/login)" = 401
+          test "$(code -H "$J" -d '{"email":"ci-delete@example.com"}' $B/api/auth/delete-account)" = 401
 
           # Every email template renders inside the binary (no MAIL_HOST here, so it is only logged).
           ./$APP_NAME mail-test ci@example.com 2>&1 | grep -q 'Subject: Penqalam mail test'

@@ -100,6 +100,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/resend-verification", s.guard(s.handleResend))
 	mux.HandleFunc("POST /api/auth/forgot-password", s.guard(s.handleForgot))
 	mux.HandleFunc("POST /api/auth/reset-password", s.guard(s.handleReset))
+	mux.HandleFunc("POST /api/auth/delete-account", s.guard(s.RequireUser(s.handleDeleteAccount)))
 }
 
 // RunCleanup deletes expired sessions and tokens and forgets idle rate limits, every interval,
@@ -146,6 +147,12 @@ func (s *Service) RequireUser(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
 	}
+}
+
+// SignedIn reports whether r carries a live session (and renews it, as any request does).
+func (s *Service) SignedIn(w http.ResponseWriter, r *http.Request) bool {
+	_, err := s.authenticate(w, r)
+	return err == nil
 }
 
 func (s *Service) authenticate(w http.ResponseWriter, r *http.Request) (*User, error) {

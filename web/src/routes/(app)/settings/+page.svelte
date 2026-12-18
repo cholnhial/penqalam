@@ -17,7 +17,10 @@
   import { getDecoding, modelName, removeKey, saveDecoding, type Decoding } from '$lib/decoding'
   import { Input } from '$lib/components/ui/input'
   import { Label } from '$lib/components/ui/label'
-  import { session, signOut } from '$lib/session.svelte'
+  import Trash2 from '@lucide/svelte/icons/trash-2'
+  import * as AlertDialog from '$lib/components/ui/alert-dialog'
+  import { listBooks } from '$lib/books'
+  import { deleteAccount, session, signOut } from '$lib/session.svelte'
   import { setTheme, theme, type ThemeChoice } from '$lib/theme.svelte'
   import { Button } from '$lib/components/ui/button'
 
@@ -79,6 +82,46 @@
     keyError = ''
     if (!key.trim()) return (keyError = 'Paste your OpenRouter API key.')
     if (await change('key', () => saveDecoding({ key: key.trim() }), 'Key saved. Pages are now read through OpenRouter.')) key = ''
+  }
+
+  // --- Delete account ---
+  let confirmDelete = $state(false)
+  let deleteEmail = $state('')
+  let deleteError = $state('')
+  let deleting = $state(false)
+  let counts = $state<{ books: number; highlights: number } | null>(null)
+  let cancelDelete = $state<HTMLButtonElement | null>(null)
+  // The typed email must match the account's, the same way the server compares them.
+  const emailMatches = $derived(
+    !!session.user && deleteEmail.trim().toLowerCase() === session.user.email.trim().toLowerCase(),
+  )
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+  function askDelete() {
+    deleteEmail = ''
+    deleteError = ''
+    counts = null
+    confirmDelete = true
+    listBooks().then(
+      (r) => (counts = { books: r.books.length, highlights: r.books.reduce((n, b) => n + (b.highlightCount ?? 0), 0) }),
+      () => {},
+    )
+  }
+
+  async function removeAccount(e?: SubmitEvent) {
+    e?.preventDefault()
+    if (!emailMatches || deleting) return
+    deleting = true
+    deleteError = ''
+    try {
+      await deleteAccount(deleteEmail)
+      confirmDelete = false
+      await goto('/', { replaceState: true })
+      toast.success('Your account was deleted.')
+    } catch (err) {
+      deleteError = errorMessage(err)
+      deleting = false
+    }
   }
 
   async function logout() {
@@ -236,7 +279,60 @@
       {/if}
     </div>
   </div>
-  <Button variant="outline" class="mt-4 h-11 px-4 text-base" disabled={signingOut} onclick={logout}>
-    <LogOut class="size-4" />{signingOut ? 'Signing out…' : 'Sign out'}
-  </Button>
+  <div class="mt-4 flex flex-wrap gap-3">
+    <Button variant="outline" class="h-11 px-4 text-base" disabled={signingOut} onclick={logout}>
+      <LogOut class="size-4" />{signingOut ? 'Signing out…' : 'Sign out'}
+    </Button>
+    <Button variant="ghost" class="h-11 px-4 text-base text-qalam hover:bg-qalam/10 hover:text-qalam" onclick={askDelete}>
+      <Trash2 class="size-4" />Delete account
+    </Button>
+  </div>
+  <p class="mt-6 text-sm text-muted-foreground">
+    Read the <a class="font-medium text-foreground underline underline-offset-4" href="/?read=terms">Terms</a>
+    and how your data is used in <a class="font-medium text-foreground underline underline-offset-4" href="/?read=privacy">Privacy</a>.
+  </p>
 </section>
+
+<AlertDialog.Root bind:open={confirmDelete}>
+  <AlertDialog.Content
+    onOpenAutoFocus={(e) => {
+      // Destructive dialogs start on Cancel (ui.md), so Enter never deletes by accident.
+      e.preventDefault()
+      cancelDelete?.focus()
+    }}
+  >
+    <form onsubmit={removeAccount} class="grid gap-4">
+      <AlertDialog.Header>
+        <AlertDialog.Title class="font-serif text-xl">Delete your account and everything in it?</AlertDialog.Title>
+        <AlertDialog.Description>
+          {#if counts}
+            Your {plural(counts.books, 'book')} and {plural(counts.highlights, 'highlight')} will be erased.
+          {:else}
+            Your books, highlights and notes will be erased.
+          {/if}
+          This can't be undone. If you'd like a copy, export your highlights first.
+        </AlertDialog.Description>
+      </AlertDialog.Header>
+      <div class="grid gap-2">
+        <Label for="delete-email">Type your email to confirm</Label>
+        <Input
+          id="delete-email"
+          type="email"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck={false}
+          class="h-11 text-base"
+          placeholder={session.user?.email}
+          bind:value={deleteEmail}
+        />
+        {#if deleteError}<p class="text-sm text-destructive" role="alert">{deleteError}</p>{/if}
+      </div>
+      <AlertDialog.Footer>
+        <AlertDialog.Cancel bind:ref={cancelDelete} type="button" class="h-11">Cancel</AlertDialog.Cancel>
+        <Button type="submit" class="h-11 bg-qalam text-on-accent hover:bg-qalam/90" disabled={!emailMatches || deleting}>
+          {deleting ? 'Deleting…' : 'Delete account'}
+        </Button>
+      </AlertDialog.Footer>
+    </form>
+  </AlertDialog.Content>
+</AlertDialog.Root>
