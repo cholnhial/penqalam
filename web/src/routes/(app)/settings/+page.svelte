@@ -41,11 +41,14 @@
     )
   })
 
-  const modelNotes: Record<string, string> = {
-    'gpt-5.5': 'best',
-    'gpt-5.4-mini': 'faster, costs less',
-    'gpt-4.1': 'older',
-  }
+  // Every model the key can use to read a page is offered; only a few get a note.
+  const modelNotes: Record<string, string> = { 'gpt-5.4-mini': 'faster, costs less' }
+  const modelNote = (m: string) =>
+    m === decoding?.defaultModel ? 'recommended' : !decoding?.models.includes(m) ? 'not on your key' : modelNotes[m]
+  // The chosen model stays listed even if the key can no longer use it, so the select tells the truth.
+  const modelOptions = $derived(
+    decoding && !decoding.models.includes(decoding.openai.model) ? [decoding.openai.model, ...decoding.models] : (decoding?.models ?? []),
+  )
 
   async function change(what: typeof busy, fn: () => Promise<Decoding>, done?: string) {
     busy = what
@@ -154,10 +157,11 @@
               disabled={!!busy}
               onchange={(e) => change('model', () => saveDecoding({ model: (e.currentTarget as HTMLSelectElement).value }))}
             >
-              {#each decoding.models as m (m)}
-                <option value={m}>{m}{modelNotes[m] ? ` (${modelNotes[m]})` : ''}</option>
+              {#each modelOptions as m (m)}
+                <option value={m}>{m}{modelNote(m) ? ` (${modelNote(m)})` : ''}</option>
               {/each}
             </select>
+            <p class="text-sm text-muted-foreground">Other models may read differently or cost more on your key.</p>
           </div>
         {/if}
       {:else}

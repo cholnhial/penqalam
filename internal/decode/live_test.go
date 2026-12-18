@@ -18,7 +18,7 @@ func TestLiveOpenAI(t *testing.T) {
 	if key == "" || images == "" {
 		t.Skip("set OPENAI_API_KEY and PENQALAM_LIVE_IMAGES to run")
 	}
-	models := Models
+	models := Fallback
 	if m := os.Getenv("PENQALAM_LIVE_MODELS"); m != "" {
 		models = strings.Split(m, ",")
 	}

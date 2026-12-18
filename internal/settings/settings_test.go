@@ -51,7 +51,7 @@ func (f *fakeOpenAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/v1/models":
-		ids := `{"id":"gpt-5.5"},{"id":"gpt-5.4-mini"},{"id":"whisper-1"}`
+		ids := `{"id":"gpt-5.4-mini"},{"id":"whisper-1"},{"id":"gpt-6.3-astra"},{"id":"gpt-image-1"},{"id":"gpt-5.5"},{"id":"gpt-5.5-2026-04-23"}`
 		if key == poorKey {
 			ids = `{"id":"whisper-1"}`
 		}
@@ -251,6 +251,9 @@ func TestDefaults(t *testing.T) {
 	expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 409, "no_openai_key")
 	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"decoder": "openai"}, c), 400, "no_openai_key")
 	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"decoder": "carrier-pigeon"}, c), 400, "bad_decoder")
+	// Without a key only the default can be chosen.
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-6.3-astra"}, c), 400, "bad_model")
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": decode.DefaultModel}, c), 200, "")
 }
 
 func TestSaveKeyAndDecode(t *testing.T) {
@@ -270,7 +273,7 @@ func TestSaveKeyAndDecode(t *testing.T) {
 	if o["hasKey"] != true || o["hint"] != "WXYZ" || o["model"] != "gpt-5.5" {
 		t.Fatalf("after save: %v", o)
 	}
-	if m := r.body["models"].([]any); len(m) != 2 || m[0] != "gpt-5.5" || m[1] != "gpt-5.4-mini" {
+	if m := r.body["models"].([]any); len(m) != 3 || m[0] != "gpt-5.5" || m[1] != "gpt-6.3-astra" || m[2] != "gpt-5.4-mini" {
 		t.Fatalf("models: %v", m)
 	}
 	h.noSecrets("PUT", r.raw.Body.String())
@@ -285,6 +288,21 @@ func TestSaveKeyAndDecode(t *testing.T) {
 	}
 
 	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-9"}, c), 400, "bad_model")
+	expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-image-1"}, c), 400, "bad_model")
+	// Any page-reading model the key can use may be chosen, not only a fixed few.
+	r = h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-6.3-astra"}, c)
+	expect(t, r, 200, "")
+	if r.openai()["model"] != "gpt-6.3-astra" {
+		t.Fatalf("model: %v", r.body)
+	}
+	r = h.do("POST", "/api/decode", photo(jpeg), c)
+	expect(t, r, 200, "")
+	h.ai.mu.Lock()
+	sent := h.ai.requests[len(h.ai.requests)-1]
+	h.ai.mu.Unlock()
+	if r.body["model"] != "gpt-6.3-astra" || sent["model"] != "gpt-6.3-astra" || sent["reasoning"] == nil {
+		t.Fatalf("astra: page model %v, sent %v, reasoning %v", r.body["model"], sent["model"], sent["reasoning"])
+	}
 	r = h.do("PUT", "/api/settings/decoding", map[string]string{"model": "gpt-5.4-mini"}, c)
 	expect(t, r, 200, "")
 	if r.openai()["model"] != "gpt-5.4-mini" {

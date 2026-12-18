@@ -143,8 +143,8 @@ func (s *Service) view(ctx context.Context, userID int64, row *row) view {
 	return v
 }
 
-// modelsFor lists the offered models the reader's key can use, cached for an hour. When OpenAI
-// can't be asked, every offered model is listed.
+// modelsFor lists the models the reader's key can use to read a page, cached for an hour. When
+// OpenAI can't be asked, the fallback list is offered.
 func (s *Service) modelsFor(ctx context.Context, userID int64, key string) []string {
 	s.mu.Lock()
 	c, ok := s.models[userID]
@@ -154,7 +154,7 @@ func (s *Service) modelsFor(ctx context.Context, userID int64, key string) []str
 	}
 	list, err := s.keys.CheckKey(ctx, key)
 	if err != nil || len(list) == 0 {
-		return decode.Models
+		return decode.Fallback
 	}
 	s.remember(userID, list)
 	return list
@@ -164,6 +164,19 @@ func (s *Service) remember(userID int64, list []string) {
 	s.mu.Lock()
 	s.models[userID] = cachedModels{list: list, at: s.now()}
 	s.mu.Unlock()
+}
+
+// allowed lists the models a reader may choose: those their key can use, or only the default
+// while they have no key that opens.
+func (s *Service) allowed(ctx context.Context, userID int64, next row) []string {
+	if len(next.openaiKey) == 0 {
+		return []string{decode.DefaultModel}
+	}
+	key, err := s.key(userID, &next)
+	if err != nil || key == "" {
+		return []string{decode.DefaultModel}
+	}
+	return s.modelsFor(ctx, userID, key)
 }
 
 func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +247,7 @@ func (s *Service) handlePut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.Model != nil {
-		if !slices.Contains(decode.Models, *in.Model) {
+		if !slices.Contains(s.allowed(r.Context(), u.ID, next), *in.Model) {
 			httpx.Error(w, http.StatusBadRequest, "bad_model", "Choose one of the listed models.")
 			return
 		}
