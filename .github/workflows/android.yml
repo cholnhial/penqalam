@@ -12,6 +12,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    environment: Deployment # holds the signing key's secrets
     steps:
       - uses: actions/checkout@v4
 

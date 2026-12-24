@@ -194,7 +194,7 @@ Rollback: the previous binary is kept as `/opt/penqalam/penqalam.prev`.
 Changes only in `android/` don't redeploy the site. To release the app, raise `android/version`,
 commit, and push a matching tag, such as `android-v1.1`: `.github/workflows/android.yml` builds
 and signs the APK and attaches it to a GitHub release, where Settings links to it. It needs the
-repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. **Keep a backup of
+**Deployment** environment's secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. **Keep a backup of
 that key:** without it, readers can't update and must reinstall. The app only talks to
 penqalam.com; for your own server, change the address in `android/build.sh`.
 
