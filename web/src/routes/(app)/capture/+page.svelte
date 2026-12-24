@@ -3,7 +3,9 @@
   // OpenRouter with the reader's own key, or on the phone) and shown as text to highlight like an e-reader. Each highlight
   // is saved to the book as it's made, with the page number. The page itself stays on this
   // device, open until the next photo, so the reader can come back and highlight more.
-  import { onMount } from 'svelte'
+  // A passage can carry on to the next page: the arrow saves what this page has of it and takes
+  // the next photo, and Finish saves the whole as one highlight, "pages 135–136".
+  import { onMount, tick } from 'svelte'
   import { goto } from '$app/navigation'
   import { page as route } from '$app/state'
   import { toast } from 'svelte-sonner'
@@ -27,12 +29,12 @@
   import PageSearch from '$lib/components/PageSearch.svelte'
   import { byline, getBook, listBooks, type Book } from '$lib/books'
   import { getDecoding, modelName, readsWithAI, type Decoding } from '$lib/decoding'
-  import { addHighlight, deleteHighlight, updateHighlight } from '$lib/highlights'
+  import { addHighlight, deleteHighlight, pagesLabel, updateHighlight } from '$lib/highlights'
   import { decode, rotate } from '$lib/capture/image'
   import { docTokens, rangeText, type Turn } from '$lib/capture/doc'
   import { decodePage, type DecodeInput } from '$lib/capture/decoders'
-  import { makePassage } from '$lib/capture/text'
-  import { current, loadCurrent, persist, type OpenPage, type OpenPassage } from '$lib/capture/current.svelte'
+  import { bodyEnd, joinPages, makePassage, pageRange, startsParagraph } from '$lib/capture/text'
+  import { current, loadCurrent, persist, persistNow, type Carry, type OpenPage, type OpenPassage } from '$lib/capture/current.svelte'
   import { cn } from '$lib/utils'
 
   // --- the book ---
@@ -103,6 +105,7 @@
   let pageText = $state<ReturnType<typeof PageText> | null>(null)
   let search = $state<ReturnType<typeof PageSearch> | null>(null)
   let marking = $state(false)
+  let strip = $state<HTMLElement | null>(null)
 
   let cameraInput = $state<HTMLInputElement | null>(null)
   let galleryInput = $state<HTMLInputElement | null>(null)
@@ -140,7 +143,7 @@
     }
     const mine = begin()
     try {
-      await read(mine, { photo: upright, turned, findUpright: false })
+      await read(mine, { photo: upright, turned, findUpright: false }, true)
     } catch (e) {
       failed(mine, e)
     }
@@ -163,7 +166,26 @@
     working = false
   }
 
-  async function read(mine: number, input: DecodeInput) {
+  /** What a page read now carries on from: a passage waiting for its next page, or the one an
+   * unfinished page (photographed or turned again) already carries. */
+  async function carryOver(again: boolean): Promise<Carry | undefined> {
+    const page = open
+    if (!page || page.carry || again) return page?.carry
+    const p = page.passages.find((q) => q.id === page.continues)
+    if (!p) return
+    await settle(p)
+    return {
+      id: p.id,
+      serverId: p.serverId,
+      text: p.text,
+      from: p.lead?.from || page.pageNumber,
+      pages: pagesOf(page, p),
+      kind: page.doc.blocks[flat[p.end].block].kind,
+    }
+  }
+
+  /** `again`: the open page's own photo, turned. */
+  async function read(mine: number, input: DecodeInput, again = false) {
     const out = await decodePage(input, decoding, (s, p) => {
       if (mine !== run) return
       status = s
@@ -174,6 +196,8 @@
     if (out.doc.source === 'community' && decoding?.community) decoding.community.left = Math.max(decoding.community.left - 1, 0)
     const photo = await jpeg(out.upright)
     if (mine !== run) return
+    const carry = await carryOver(again)
+    if (mine !== run) return
     // The new page replaces the open one. Its highlights are already saved to their book.
     current.page = {
       bookId,
@@ -183,9 +207,11 @@
       pageNumber: out.doc.pageNumber ?? '',
       stats: { ms: out.ms, firstRun: !!out.firstRun, turned: out.turned },
       notice: out.notice ?? '',
+      carry: carry && $state.snapshot(carry),
     }
-    persist()
+    persistNow()
     working = false
+    if (carry) showStrip('start')
   }
 
   // --- saving highlights, as they're made ---
@@ -193,6 +219,14 @@
   // change made while it's being created isn't lost.
   const chains = new Map<string, Promise<void>>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  /** A highlight's whole text and pages: this page's part, after what earlier pages have of it. */
+  function textOf(page: OpenPage, p: OpenPassage): string {
+    const here = rangeText(flat, p.start, p.end)
+    if (!p.lead) return here
+    return joinPages(p.lead.text, here, startsParagraph(p.lead.kind, page.doc.blocks[flat[p.start].block]))
+  }
+  const pagesOf = (page: OpenPage, p: OpenPassage) => pageRange(p.lead?.from ?? '', page.pageNumber)
 
   function enqueue(id: string, job: () => Promise<void>) {
     const next = (chains.get(id) ?? Promise.resolve()).then(job, job)
@@ -205,39 +239,54 @@
     clearTimeout(timers.get(p.id))
     timers.set(
       p.id,
-      setTimeout(
-        () =>
-          enqueue(p.id, async () => {
-            if (!page.passages.includes(p)) return // removed meanwhile
-            p.state = 'saving'
-            try {
-              if (p.serverId === undefined) {
-                const h = await addHighlight(page.bookId, { text: p.text, pageNumber: page.pageNumber, engine: page.doc.engine })
-                p.serverId = h.id
-              } else {
-                await updateHighlight(p.serverId, { text: p.text, pageNumber: page.pageNumber })
-              }
-              p.state = 'saved'
-            } catch {
-              p.state = 'error'
-            }
-            persist()
-          }),
-        delay,
-      ),
+      setTimeout(() => send(page, p), delay),
     )
     persist()
   }
 
+  function send(page: OpenPage, p: OpenPassage) {
+    timers.delete(p.id)
+    enqueue(p.id, async () => {
+      if (!page.passages.includes(p)) return // removed meanwhile
+      p.state = 'saving'
+      const pageNumber = pagesOf(page, p)
+      try {
+        if (p.serverId === undefined) {
+          const h = await addHighlight(page.bookId, { text: p.text, pageNumber, engine: page.doc.engine })
+          p.serverId = h.id
+        } else {
+          await updateHighlight(p.serverId, { text: p.text, pageNumber })
+        }
+        p.state = 'saved'
+      } catch {
+        p.state = 'error'
+      }
+      // The camera may be open over this page: keep the ID before the phone can close the app.
+      if (page.continues) persistNow()
+      else persist()
+    })
+  }
+
+  /** Waits for a highlight's saves, sending one that's still waiting for the reader to pause. */
+  async function settle(p: OpenPassage) {
+    if (timers.has(p.id) && open) {
+      clearTimeout(timers.get(p.id))
+      send(open, p)
+    }
+    await chains.get(p.id)
+  }
+
   function forget(p: OpenPassage) {
     clearTimeout(timers.get(p.id))
+    timers.delete(p.id)
     enqueue(p.id, async () => {
       if (p.serverId !== undefined) await deleteHighlight(p.serverId).catch(() => {})
     })
   }
 
-  /** A new highlight; any it touches are merged into it (keeping the first saved one). */
-  function highlight(a: number, b: number) {
+  /** A new highlight; any it touches are merged into it (keeping the one that began on an earlier
+   * page, else the first saved one). Returns its ID. */
+  function highlight(a: number, b: number): string | undefined {
     const page = open
     if (!page) return
     let start = Math.min(a, b)
@@ -252,14 +301,14 @@
         end = Math.max(end, p.end)
       }
     }
-    const into = merged.find((p) => p.serverId !== undefined) ?? merged[0]
+    const into = merged.find((p) => p.lead) ?? merged.find((p) => p.serverId !== undefined) ?? merged[0]
     for (const p of merged) if (p !== into) forget(p)
-    const text = rangeText(flat, start, end)
+    if (into && merged.some((p) => p.id === page.continues)) page.continues = into.id
     let id: string
     if (into) {
       into.start = start
       into.end = end
-      into.text = text
+      into.text = textOf(page, into)
       into.edited = false
       id = into.id
       page.passages = [...keep, into].sort((x, y) => x.start - y.start)
@@ -271,6 +320,68 @@
     // Save the proxy that's now in the list.
     save(page, page.passages.find((q) => q.id === id)!)
     search?.close()
+    return id
+  }
+
+  // --- passages that carry on to the next page ---
+  const showStrip = (block: ScrollLogicalPosition) => tick().then(() => strip?.scrollIntoView({ block }))
+
+  /** The passage carries on: it takes the rest of this page, and the camera opens for the next.
+   * `id` when it's already a highlight. Runs within the tap, or the browser won't open the camera. */
+  function continueFrom(a: number, b: number, id: string | null) {
+    const page = open
+    if (!page) return
+    const end = Math.max(b, bodyEnd(page.doc, flat))
+    if (page.carry) {
+      id = page.carry.id
+      finish(a, end)
+    }
+    const p = page.passages.find((q) => q.id === id)
+    // One that's already there stays as it is, with any changes made to its text by hand.
+    page.continues = p && p.start === a && p.end === end ? p.id : highlight(a, end)
+    persistNow()
+    showStrip('center')
+    cameraInput?.click()
+  }
+
+  /** The end of a passage carried over from the last page: it's one highlight now. */
+  function finish(a: number, b: number) {
+    const page = open
+    const carry = page?.carry
+    if (!page || !carry) return
+    const { id, serverId, text, from, kind } = $state.snapshot(carry)
+    page.passages = [...page.passages, { ...makePassage(flat, a, b), id, serverId, lead: { text, from, kind }, state: 'saving' }]
+    page.carry = undefined
+    const p = page.passages.find((q) => q.id === id)!
+    p.text = textOf(page, p)
+    save(page, p)
+    search?.close()
+  }
+
+  /** It doesn't carry on after all: what's saved of it stays as it is. */
+  async function stopCarrying() {
+    const page = open
+    if (!page) return
+    const kept = (pages: string) => toast(`Kept the part from ${pages ? pagesLabel(pages) : 'the page before'}.`)
+    const carry = page.carry
+    if (!carry) {
+      page.continues = undefined
+      persist()
+      return
+    }
+    if (carry.serverId === undefined) {
+      // The last page's part never reached the server: save it before letting go of it.
+      try {
+        const h = await addHighlight(page.bookId, { text: carry.text, pageNumber: carry.pages, engine: page.doc.engine })
+        carry.serverId = h.id
+      } catch {
+        toast.error("Couldn't save the part from the page before. Check your connection and try again.")
+        return
+      }
+    }
+    page.carry = undefined
+    persist()
+    kept(carry.pages)
   }
 
   function update(id: string, start: number, end: number) {
@@ -279,7 +390,7 @@
     if (!page || !p || (p.start === start && p.end === end)) return
     p.start = start
     p.end = end
-    p.text = rangeText(flat, start, end)
+    p.text = textOf(page, p)
     p.edited = false
     save(page, p, 700) // marks move in bursts: save once they settle
   }
@@ -290,6 +401,7 @@
     if (!page || !p) return
     const snapshot = $state.snapshot(p)
     page.passages = page.passages.filter((q) => q.id !== id)
+    if (page.continues === id) page.continues = undefined
     forget(p)
     persist()
     toast('Highlight removed.', {
@@ -337,6 +449,12 @@
 
   const saved = $derived(open ? open.passages.filter((p) => p.state === 'saved').length : 0)
 
+  /** The last few words, to show where a passage broke off. */
+  const tail = (text: string) => {
+    const words = text.split(/\s+/)
+    return words.length > 8 ? '…' + words.slice(-8).join(' ') : text
+  }
+
   const secs = (ms: number) => (ms / 1000).toFixed(1) + ' s'
   const statsLine = $derived.by(() => {
     if (!open) return ''
@@ -371,7 +489,7 @@
   <h1 class="font-serif text-3xl font-semibold md:text-4xl">Capture</h1>
   {#if bookId && (open || working || errorMessage)}
     <Button variant="ghost" class="h-11 gap-2" onclick={() => cameraInput?.click()}>
-      <Camera class="size-4" /> New photo
+      <Camera class="size-4" /> {open?.carry ? 'Retake page' : open?.continues ? 'Next page' : 'New photo'}
     </Button>
   {/if}
 </header>
@@ -498,6 +616,20 @@
       {/if}
     </div>
 
+    {#if open.carry}
+      <div bind:this={strip} class="mt-3 flex scroll-mt-20 items-start gap-2 rounded-lg bg-muted py-1 pr-1 pl-3 text-sm" role="status" data-testid="carry-strip">
+        <p class="min-w-0 flex-1 py-1.5">
+          <span class="text-muted-foreground">Continuing from {open.carry.pages ? pagesLabel(open.carry.pages) : 'the page before'}</span>
+          <span class="block font-serif text-base">“{tail(open.carry.text)}”</span>
+          <!-- Here, not over the text as usual: the toolbar would cover it. -->
+          <span class="mt-1 block text-muted-foreground">Tap the passage’s last word, then Finish.</span>
+        </p>
+        <Button variant="ghost" size="icon" class="size-9 shrink-0" aria-label="Stop continuing" title="Stop continuing" onclick={stopCarrying}>
+          <X class="size-4" />
+        </Button>
+      </div>
+    {/if}
+
     {#if view === 'text'}
       {#if open.notice}
         <p class="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm" role="status" data-testid="capture-notice">
@@ -511,11 +643,13 @@
           photo in good light.
         </p>
       {:else}
-        <p class="mt-3 text-sm text-muted-foreground">
-          <span class="pointer-fine:hidden">Long-press a word to start a highlight, or search for it.</span>
-          <span class="hidden pointer-fine:inline">Drag across words, or click one, to start a highlight, or search for it.</span>
-        </p>
-        <article class="mt-3 rounded-lg border bg-card px-5 py-6 sm:px-8" data-testid="capture-text">
+        {#if !open.carry}
+          <p class="mt-3 text-sm text-muted-foreground">
+            <span class="pointer-fine:hidden">Long-press a word to start a highlight, or search for it.</span>
+            <span class="hidden pointer-fine:inline">Drag across words, or click one, to start a highlight, or search for it.</span>
+          </p>
+        {/if}
+        <article class="{open.carry ? 'mt-8' : 'mt-3'} rounded-lg border bg-card px-5 py-6 sm:px-8" data-testid="capture-text">
           <PageText
             bind:this={pageText}
             doc={open.doc}
@@ -523,9 +657,27 @@
             onhighlight={highlight}
             onupdate={update}
             onremove={remove}
+            carrying={!!open.carry}
+            onnext={continueFrom}
+            onfinish={finish}
+            onstop={stopCarrying}
             onactive={(a) => (marking = a)}
           />
         </article>
+        {#if open.continues}
+          <div bind:this={strip} class="mt-3 rounded-lg bg-muted p-3 pt-1 text-sm" role="status" data-testid="next-strip">
+            <div class="-mr-2 flex items-center justify-between gap-2">
+              <p>Your highlight continues on the next page.</p>
+              <Button variant="ghost" size="icon" class="size-9 shrink-0" aria-label="Stop continuing" title="Stop continuing" onclick={stopCarrying}>
+                <X class="size-4" />
+              </Button>
+            </div>
+            <div class="mt-1 flex flex-wrap gap-2">
+              <Button class="h-10" onclick={() => cameraInput?.click()}><Camera class="size-4" /> Take a photo</Button>
+              <Button variant="outline" class="h-10" onclick={() => galleryInput?.click()}><ImageIcon class="size-4" /> Choose a photo</Button>
+            </div>
+          </div>
+        {/if}
         <PageSearch bind:this={search} {flat} busy={marking} onselect={(a, b) => pageText?.selectWords(a, b)} />
       {/if}
     {:else}
@@ -551,7 +703,7 @@
             <div class="flex items-center gap-2 text-xs text-muted-foreground">
               <span class="flex items-center gap-1" data-testid="save-state" data-state={p.state}>
                 {#if p.state === 'saved'}
-                  <Check class="size-3.5 text-primary" /> Saved{open.pageNumber ? ` · page ${open.pageNumber}` : ''}{p.edited ? ' · edited' : ''}
+                  <Check class="size-3.5 text-primary" /> Saved{pagesOf(open, p) ? ` · ${pagesLabel(pagesOf(open, p))}` : ''}{p.edited ? ' · edited' : ''}
                 {:else if p.state === 'saving'}
                   <LoaderCircle class="size-3.5 animate-spin" /> Saving…
                 {:else}

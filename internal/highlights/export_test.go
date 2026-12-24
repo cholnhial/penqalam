@@ -183,3 +183,10 @@ func TestSlug(t *testing.T) {
 		t.Errorf("unicode slug: %q", got)
 	}
 }
+
+func TestExportPageRange(t *testing.T) {
+	got := string(exportMarkdown([]bookExport{{Book: bookInfo{Title: "B"}, Highlights: []Highlight{{Text: "x", PageNumber: "135–136"}}}}, false, time.Now()))
+	if !strings.HasSuffix(got, "> x\n\n— pp. 135–136\n") {
+		t.Fatalf("markdown:\n%s", got)
+	}
+}

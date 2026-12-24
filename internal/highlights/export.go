@@ -247,7 +247,11 @@ func writeBook(b *strings.Builder, e bookExport, level string, dated string) {
 			}
 		}
 		if h.PageNumber != "" {
-			fmt.Fprintf(b, "\n— p. %s\n", h.PageNumber)
+			p := "p."
+			if strings.Contains(h.PageNumber, pageDash) {
+				p = "pp."
+			}
+			fmt.Fprintf(b, "\n— %s %s\n", p, h.PageNumber)
 		} else if h.Location > 0 {
 			fmt.Fprintf(b, "\n— location %d\n", h.Location)
 		}

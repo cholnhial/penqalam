@@ -1,13 +1,22 @@
 // The page open in Capture. Only highlights are saved to the server; the page itself (its text
 // and photo) stays on this device, open until the reader photographs another page, so they can
 // come back and keep highlighting. Kept in memory, and in IndexedDB so a reload doesn't lose it.
-import type { PageDoc, Turn } from './doc'
+import type { BlockKind, PageDoc, Turn } from './doc'
 import type { Passage } from './types'
 
 export type SaveState = 'saving' | 'saved' | 'error'
 
-/** A highlight on the open page, with what the server knows of it. */
-export type OpenPassage = Passage & { serverId?: number; state: SaveState }
+/** The part of a passage from the pages before this one. `from` is its first page ('' when
+ * unknown); `kind` is the block it broke off in, to tell a new paragraph from the rest of one. */
+export type Lead = { text: string; from: string; kind: BlockKind }
+
+/** A highlight on the open page, with what the server knows of it. `start` and `end` are words of
+ * this page; `lead` is what came before them, when it began on an earlier one. */
+export type OpenPassage = Passage & { serverId?: number; state: SaveState; lead?: Lead }
+
+/** A passage carried over from the last page, until the reader says where it ends. What it has so
+ * far is saved as highlight `serverId`, from `pages`. */
+export type Carry = Lead & { id: string; serverId?: number; pages: string }
 
 export type OpenPage = {
   bookId: number
@@ -19,6 +28,9 @@ export type OpenPage = {
   pageNumber: string
   stats: { ms: number; firstRun: boolean; turned: Turn }
   notice: string
+  /** The passage that carries on to the next page: the next photo is that page. */
+  continues?: string
+  carry?: Carry
 }
 
 export const current = $state<{ page: OpenPage | null; loaded: boolean }>({ page: null, loaded: false })
@@ -70,10 +82,14 @@ let timer: ReturnType<typeof setTimeout> | undefined
 /** Writes the open page to IndexedDB soon (changes come in bursts while adjusting). */
 export function persist() {
   clearTimeout(timer)
-  timer = setTimeout(() => {
-    const page = current.page ? $state.snapshot(current.page) : null
-    run<unknown>('readwrite', (s) => (page ? s.put(page, KEY) : s.delete(KEY)) as IDBRequest<unknown>).catch(() => {})
-  }, 300)
+  timer = setTimeout(persistNow, 300)
+}
+
+/** Writes it straight away: before the camera opens, as a phone may close the app meanwhile. */
+export function persistNow() {
+  clearTimeout(timer)
+  const page = current.page ? $state.snapshot(current.page) : null
+  run<unknown>('readwrite', (s) => (page ? s.put(page, KEY) : s.delete(KEY)) as IDBRequest<unknown>).catch(() => {})
 }
 
 /** Closes the open page (signing out, or a page from another book). */

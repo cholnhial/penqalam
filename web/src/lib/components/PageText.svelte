@@ -3,15 +3,18 @@
   // headings, quotations, italics, footnote markers) and highlighted like an e-reader: long-press
   // (or tap) a word to select it, then drag the two marks at the selection's ends; the selection snaps to
   // whole words. A toolbar over the selection highlights or copies it. Tapping a highlight
-  // selects it again, so its marks can adjust it.
-  import { onDestroy, tick } from 'svelte'
+  // selects it again, so its marks can adjust it. The toolbar's arrow carries the passage on to
+  // the next page; that page opens with its start selected (`carrying`), and stays so until the
+  // reader finishes the passage, carries it on again, or stops.
+  import { onDestroy, tick, untrack } from 'svelte'
+  import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import Highlighter from '@lucide/svelte/icons/highlighter'
   import Copy from '@lucide/svelte/icons/copy'
   import Check from '@lucide/svelte/icons/check'
   import Trash from '@lucide/svelte/icons/trash-2'
   import X from '@lucide/svelte/icons/x'
   import { docTokens, rangeText, type Block, type PageDoc, type Piece } from '$lib/capture/doc'
-  import { nearestBox } from '$lib/capture/text'
+  import { bodyStart, firstSentenceEnd, nearestBox } from '$lib/capture/text'
   import type { Box, Passage } from '$lib/capture/types'
   import { cn } from '$lib/utils'
 
@@ -21,6 +24,10 @@
     onhighlight,
     onupdate,
     onremove,
+    carrying = false,
+    onnext,
+    onfinish,
+    onstop,
     onactive,
   }: {
     doc: PageDoc
@@ -28,6 +35,13 @@
     onhighlight: (start: number, end: number) => void
     onupdate: (id: string, start: number, end: number) => void
     onremove: (id: string) => void
+    /** The page carries on a passage from the one before: the selection is its part here. */
+    carrying?: boolean
+    /** The selection carries on to the next page (`id` when it's an existing highlight). */
+    onnext: (start: number, end: number, id: string | null) => void
+    /** The carried passage ends here. */
+    onfinish: (start: number, end: number) => void
+    onstop: () => void
     /** A mark or a long-press is being dragged (search gets out of the way). */
     onactive?: (active: boolean) => void
   } = $props()
@@ -52,7 +66,8 @@
     if (!flat.length) return
     a = Math.max(0, Math.min(flat.length - 1, a))
     b = Math.max(a, Math.min(flat.length - 1, b))
-    sel = { a, b, id: null }
+    // A carried passage runs up to what's searched for.
+    sel = { a: carrying && sel ? Math.min(sel.a, a) : a, b, id: null }
     copied = false
     tick().then(() => {
       const el = spanOf(a)
@@ -64,10 +79,13 @@
     })
   }
 
-  // A new page clears the selection.
+  // A new page clears the selection, or starts it when a passage carries on here.
   $effect(() => {
     void doc
-    sel = null
+    const start = carrying
+    untrack(() => {
+      sel = start && flat.length ? { a: bodyStart(doc, flat), b: firstSentenceEnd(doc, flat), id: null } : null
+    })
   })
 
   const highlightAt = (k: number) => passages.find((p) => k >= p.start && k <= p.end)
@@ -314,6 +332,11 @@
   }
 
   function tap(k: number | null) {
+    if (carrying && sel) {
+      // The tapped word is the passage's end (or its start, when it's above it).
+      if (k !== null) select({ ...sel, ...(k < sel.a ? { a: k } : { b: k }) })
+      return
+    }
     const hl = k === null ? undefined : highlightAt(k)
     if (hl) {
       if (sel?.id === hl.id) sel = null
@@ -352,6 +375,12 @@
     onhighlight(sel.a, sel.b)
     sel = null
   }
+  function next() {
+    if (!sel) return
+    const { a, b, id } = sel
+    sel = null
+    onnext(a, b, id)
+  }
   async function copy() {
     if (!sel) return
     const p = sel.id ? passages.find((q) => q.id === sel!.id) : null
@@ -374,6 +403,13 @@
     // Keep it on screen: below the end mark when the top is scrolled away.
     const o = root.getBoundingClientRect().top
     return o + above < 70 ? ends.b.y + ends.b.h + 36 : above
+  })
+  let toolbarW = $state(0)
+  /** Over the selection, kept within the text; in the middle when it's wider than that. */
+  const toolbarLeft = $derived.by(() => {
+    const half = toolbarW / 2
+    if (toolbarCentre === null || !root || toolbarW > root.clientWidth) return '50%'
+    return `${Math.max(half, Math.min(root.clientWidth - half, toolbarCentre))}px`
   })
   const toolbarCentre = $derived(ends ? (ends.a.y === ends.b.y ? (ends.a.x + ends.b.x + ends.b.w) / 2 : null) : null)
 
@@ -398,11 +434,23 @@
   }
 
   function keydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && sel) sel = null
+    if (e.key === 'Escape' && sel && !carrying) sel = null
   }
 </script>
 
 <svelte:window onkeydown={keydown} />
+
+{#snippet nextPage()}
+  <button type="button" class="flex h-9 items-center gap-1.5 rounded-full px-3 hover:bg-muted" title="Continues on the next page" onclick={next}>
+    Next page <ArrowRight class="size-4" />
+  </button>
+{/snippet}
+
+{#snippet copyButton()}
+  <button type="button" class="grid size-9 place-items-center rounded-full hover:bg-muted" aria-label={copied ? 'Copied' : 'Copy'} title="Copy" onclick={copy}>
+    {#if copied}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}
+  </button>
+{/snippet}
 
 <div
   bind:this={root}
@@ -468,29 +516,36 @@
 
     {#if !dragging}
       <div
-        class="absolute z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-full border bg-popover p-1 font-sans text-sm shadow-lg"
+        bind:offsetWidth={toolbarW}
+        class="absolute z-10 flex w-max -translate-x-1/2 items-center gap-0.5 rounded-full border bg-popover p-1 font-sans text-sm shadow-lg"
         style:top="{toolbarTop}px"
-        style:left={toolbarCentre === null ? '50%' : `clamp(110px, ${toolbarCentre}px, calc(100% - 110px))`}
+        style:left={toolbarLeft}
         role="toolbar"
         aria-label="Selection"
         tabindex="-1"
         onpointerdown={(e) => e.stopPropagation()}
       >
-        {#if sel.id}
-          <button type="button" class="flex h-9 items-center gap-1.5 rounded-full px-3 hover:bg-muted" onclick={copy}>
-            {#if copied}<Check class="size-4" /> Copied{:else}<Copy class="size-4" /> Copy{/if}
+        {#if carrying}
+          <button type="button" class="flex h-9 items-center gap-1.5 rounded-full bg-primary px-3.5 font-medium text-primary-foreground" onclick={() => sel && onfinish(sel.a, sel.b)}>
+            <Check class="size-4" /> Finish
           </button>
-          <button type="button" class="flex h-9 items-center gap-1.5 rounded-full px-3 text-destructive hover:bg-muted" onclick={remove}>
-            <Trash class="size-4" /> Remove
+          {@render nextPage()}
+          <button type="button" class="grid size-9 place-items-center rounded-full hover:bg-muted" aria-label="Stop continuing" title="Stop continuing" onclick={onstop}>
+            <X class="size-4" />
           </button>
+        {:else if sel.id}
+          {@render copyButton()}
+          <button type="button" class="grid size-9 place-items-center rounded-full text-destructive hover:bg-muted" aria-label="Remove" title="Remove" onclick={remove}>
+            <Trash class="size-4" />
+          </button>
+          {@render nextPage()}
           <button type="button" class="flex h-9 items-center rounded-full px-3 hover:bg-muted" onclick={() => (sel = null)}>Done</button>
         {:else}
           <button type="button" class="flex h-9 items-center gap-1.5 rounded-full bg-primary px-3.5 font-medium text-primary-foreground" onclick={highlight}>
             <Highlighter class="size-4" /> Highlight
           </button>
-          <button type="button" class="flex h-9 items-center gap-1.5 rounded-full px-3 hover:bg-muted" onclick={copy}>
-            {#if copied}<Check class="size-4" /> Copied{:else}<Copy class="size-4" /> Copy{/if}
-          </button>
+          {@render nextPage()}
+          {@render copyButton()}
           <button type="button" class="grid size-9 place-items-center rounded-full hover:bg-muted" aria-label="Cancel selection" onclick={() => (sel = null)}>
             <X class="size-4" />
           </button>

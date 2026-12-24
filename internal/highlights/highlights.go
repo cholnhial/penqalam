@@ -20,10 +20,16 @@ import (
 )
 
 const (
-	MaxText = 5000
+	MaxText = 20000 // a passage can run over several pages
 	MaxNote = 5000
-	MaxPage = 20
+	MaxPage = 41 // two page numbers and a dash
+
+	// maxBody fits MaxText of any script, with room for JSON.
+	maxBody = 96 << 10
 )
+
+// pageDash joins the first and last page of a highlight that spans pages ("135–136").
+const pageDash = "–"
 
 // Highlight is one saved passage, as the API returns it.
 type Highlight struct {
@@ -31,7 +37,7 @@ type Highlight struct {
 	BookID     int64  `json:"bookId"`
 	Text       string `json:"text"`
 	Note       string `json:"note"`
-	PageNumber string `json:"pageNumber"`
+	PageNumber string `json:"pageNumber"` // as printed; "135–136" when it spans pages
 	Engine     string `json:"engine"`
 	Location   int64  `json:"location"` // Kindle's place in the book; 0 when there is none
 	CreatedAt  int64  `json:"createdAt"`
@@ -51,7 +57,7 @@ func New(db *sql.DB, authSvc *auth.Service) *Service {
 
 func (s *Service) Routes(mux *http.ServeMux) {
 	user := s.auth.RequireUser
-	write := func(h http.HandlerFunc) http.HandlerFunc { return httpx.Guard(s.auth.Origin(), user(h)) }
+	write := func(h http.HandlerFunc) http.HandlerFunc { return httpx.GuardLimit(s.auth.Origin(), maxBody, user(h)) }
 	mux.HandleFunc("GET /api/books/{id}/highlights", user(s.handleList))
 	mux.HandleFunc("GET /api/highlights/search", user(s.handleSearch))
 	mux.HandleFunc("GET /api/books/{id}/export", user(s.handleBookExport))
@@ -282,18 +288,38 @@ func pageKey(p string) (int, int, string) {
 	return 2, 0, strings.ToLower(p)
 }
 
+// comparePages orders two page numbers. A range goes by its first page, after that page alone,
+// then by its last.
+func comparePages(a, b string) int {
+	firstA, lastA, rangeA := strings.Cut(a, pageDash)
+	firstB, lastB, rangeB := strings.Cut(b, pageDash)
+	if c := compareKeys(firstA, firstB); c != 0 {
+		return c
+	}
+	switch {
+	case rangeA && rangeB:
+		return compareKeys(lastA, lastB)
+	case rangeA:
+		return 1
+	case rangeB:
+		return -1
+	}
+	return 0
+}
+
+func compareKeys(a, b string) int {
+	ga, na, ta := pageKey(a)
+	gb, nb, tb := pageKey(b)
+	return cmp.Or(cmp.Compare(ga, gb), cmp.Compare(na, nb), strings.Compare(ta, tb))
+}
+
 // SortByPage orders highlights by page, then by Kindle location, then by when they were made.
 func SortByPage(list []Highlight) {
 	slices.SortStableFunc(list, func(a, b Highlight) int {
-		ga, na, ta := pageKey(a.PageNumber)
-		gb, nb, tb := pageKey(b.PageNumber)
+		if c := comparePages(a.PageNumber, b.PageNumber); c != 0 {
+			return c
+		}
 		switch {
-		case ga != gb:
-			return ga - gb
-		case na != nb:
-			return na - nb
-		case ta != tb:
-			return strings.Compare(ta, tb)
 		case a.Location != b.Location: // those without one (0) first, or the order would contradict itself
 			return cmp.Compare(a.Location, b.Location)
 		case a.CreatedAt != b.CreatedAt:

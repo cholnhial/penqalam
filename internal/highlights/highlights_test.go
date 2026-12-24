@@ -268,13 +268,31 @@ func TestRateLimit(t *testing.T) {
 }
 
 func TestPageOrder(t *testing.T) {
-	list := []Highlight{{ID: 1, PageNumber: "10"}, {ID: 2, PageNumber: "iv"}, {ID: 3, PageNumber: "ix"}, {ID: 4, PageNumber: "Plate 3"}, {ID: 5, PageNumber: "9"}, {ID: 6}}
+	list := []Highlight{{ID: 1, PageNumber: "10"}, {ID: 2, PageNumber: "iv"}, {ID: 3, PageNumber: "ix–x"}, {ID: 4, PageNumber: "Plate 3"}, {ID: 5, PageNumber: "9"}, {ID: 6},
+		{ID: 7, PageNumber: "11"}, {ID: 8, PageNumber: "10–12"}, {ID: 9, PageNumber: "10–11"}, {ID: 10, PageNumber: "xii–1"}, {ID: 11, PageNumber: "C-3"}}
 	SortByPage(list)
 	var got []string
 	for _, h := range list {
 		got = append(got, h.PageNumber)
 	}
-	if strings.Join(got, ",") != "iv,ix,9,10,Plate 3," {
+	if strings.Join(got, ",") != "iv,ix–x,xii–1,9,10,10–11,10–12,11,C-3,Plate 3," {
 		t.Fatalf("order: %v", got)
 	}
+}
+
+// A highlight that carries on to the next page: saved from the first, then given the whole
+// text and the pages it spans.
+func TestAcrossPages(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	book := h.book(c, "The Righteous Mind")
+	r := h.do("POST", "/api/books/"+book+"/highlights", map[string]string{"text": "and so the mind turns to", "pageNumber": "135"}, c)
+	expect(t, r, 201, "")
+	long := strings.Repeat("—", MaxText) // three bytes each
+	r = h.do("PATCH", "/api/highlights/"+idOf(r), map[string]string{"text": long, "pageNumber": "135–136"}, c)
+	expect(t, r, 200, "")
+	if hl := r.highlight(); hl["text"] != long || hl["pageNumber"] != "135–136" {
+		t.Fatalf("patched: page %v", hl["pageNumber"])
+	}
+	expect(t, h.do("POST", "/api/books/"+book+"/highlights", map[string]string{"text": long, "pageNumber": "135–136"}, c), 201, "")
 }

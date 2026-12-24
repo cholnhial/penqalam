@@ -23,7 +23,7 @@
   import { ApiError, errorMessage } from '$lib/api'
   import { byline, deleteBook, details, getBook, type Book } from '$lib/books'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
-  import { deleteHighlight, listHighlights, updateHighlight, type Highlight } from '$lib/highlights'
+  import { deleteHighlight, listHighlights, pagesLabel, updateHighlight, type Highlight } from '$lib/highlights'
 
   let book = $state<Book | null>(null)
   let error = $state<{ notFound: boolean; message: string } | null>(null)
@@ -285,7 +285,7 @@
     {:else}
       {#each groups as g (g.page)}
         <h3 class="mt-6 font-serif text-base text-muted-foreground" data-testid="highlight-page">
-          {g.page ? `Page ${g.page}` : g.items.every((h) => h.engine === 'kindle') ? 'From Kindle' : 'Page not known'}
+          {g.page ? pagesLabel(g.page).replace(/^p/, 'P') : g.items.every((h) => h.engine === 'kindle') ? 'From Kindle' : 'Page not known'}
         </h3>
         <ul class="mt-2 grid gap-3">
           {#each g.items as h (h.id)}
