@@ -34,10 +34,17 @@ jobs:
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: penqalam-kindle
         run: |
-          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASS"
+          # Says which secret is wrong, never what is in it.
+          wrong() { echo "::error::$1"; exit 1; }
+          test -n "$KEYSTORE_BASE64" || wrong "ANDROID_KEYSTORE_BASE64 is empty"
+          test -n "$KEYSTORE_PASS" || wrong "ANDROID_KEYSTORE_PASSWORD is empty"
+          case "$KEYSTORE_PASS" in *[[:space:]]*) wrong "ANDROID_KEYSTORE_PASSWORD contains a space or line break" ;; esac
           export KEYSTORE="$RUNNER_TEMP/release.keystore"
           trap 'rm -f "$KEYSTORE"' EXIT
-          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE" 2>/dev/null || wrong "ANDROID_KEYSTORE_BASE64 is not base64"
+          openssl asn1parse -inform DER -in "$KEYSTORE" -noout 2>/dev/null || wrong "ANDROID_KEYSTORE_BASE64 is not a complete key file ($(stat -c %s "$KEYSTORE") bytes)"
+          keytool -list -keystore "$KEYSTORE" -storepass:env KEYSTORE_PASS >/dev/null 2>&1 || wrong "ANDROID_KEYSTORE_PASSWORD does not open the key in ANDROID_KEYSTORE_BASE64"
+          keytool -list -keystore "$KEYSTORE" -storepass:env KEYSTORE_PASS -alias "$KEY_ALIAS" >/dev/null 2>&1 || wrong "The key is not named $KEY_ALIAS"
           android/build.sh
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs android/out/penqalam-kindle.apk
 
