@@ -1,0 +1,5 @@
+<resources>
+  <color name="paper">#0F1115</color><color name="surface">#171A20</color><color name="line">#262A33</color>
+  <color name="ink">#ECE8E1</color><color name="muted">#A0A0AB</color>
+  <color name="pen">#8DA6FF</color><color name="qalam">#E27C8D</color><color name="on_accent">#0F1115</color>
+</resources>
