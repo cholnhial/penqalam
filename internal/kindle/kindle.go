@@ -1,5 +1,5 @@
 // Package kindle takes in the Kindle books, highlights and notes that the Penqalam Kindle app
-// reads on a reader's own phone. The app is linked to an account with a one-time code and gets a
+// reads on a reader's own phone, covers included. The app is linked to an account with a one-time code and gets a
 // token that can only import. Amazon sign-ins stay on the phone; nothing here talks to Amazon.
 package kindle
 
@@ -25,6 +25,7 @@ const (
 	maxBooks = 5000    // books in one plan
 	MaxText  = 20000   // longer passages are cut
 	maxNote  = 5000
+	maxCover = 300 << 10 // bytes of a cover image; the app sends about 100 KB
 
 	codeLifetime = 5 * time.Minute
 	// minAppVersion is the oldest app that still works with this server.
@@ -91,6 +92,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/kindle/app/me", app(s.handleMe))
 	mux.HandleFunc("POST /api/kindle/app/plan", app(s.handlePlan))
 	mux.HandleFunc("POST /api/kindle/app/books", app(s.handleBook))
+	mux.HandleFunc("POST /api/kindle/app/covers", app(s.handleCover))
 	mux.HandleFunc("POST /api/kindle/app/done", app(s.handleDone))
 	// Unlinking works for an app that is too old or an account that lost access, too.
 	mux.HandleFunc("DELETE /api/kindle/app/link", httpx.Guard(s.auth.Origin(), s.withToken(s.handleAppUnlink)))

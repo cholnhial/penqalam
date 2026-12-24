@@ -100,7 +100,7 @@ Capture asks which book the page is from. A floating search finds a phrase on th
 ## Highlights
 Highlights are saved to the book as they're made, each with the page number read from the photo (editable) and which decoder read the page (`internal/highlights`).
 
-**Importing from Kindle** (in progress; `internal/kindle`): an Android app reads the reader's Kindle notebook on their own phone and sends only the books and notes here. It is linked with a one-time code and gets a token that can import and nothing else; Amazon sign-ins never reach the server. Importing again adds only what's new, keeps edits made in Penqalam and doesn't bring back what was deleted.
+**Importing from Kindle** (in progress; `internal/kindle`): an Android app reads the reader's Kindle notebook on their own phone and sends only the books, their covers and the notes here. Kindle's cover replaces the catalogs' one; books that aren't on Kindle keep theirs. It is linked with a one-time code and gets a token that can import and nothing else; Amazon sign-ins never reach the server. Importing again adds only what's new, keeps edits made in Penqalam and doesn't bring back what was deleted.
 The server keeps only the highlight: no page photo and no page text. The open page (its text, photo and highlights) stays on the phone in IndexedDB until the reader takes a new photo or picks another book (`web/src/lib/capture/current.svelte.ts`), and is cleared on sign-out.
 
 API (`/api/…`, signed in): `GET books/{id}/highlights` (sorted by page, then by time), `POST books/{id}/highlights` (`{text, pageNumber, engine}` → 201), `PATCH highlights/{id}` (`{text?, pageNumber?, note?}`), `DELETE highlights/{id}` (204).
@@ -192,11 +192,11 @@ Rollback: the previous binary is kept as `/opt/penqalam/penqalam.prev`.
 
 ### The Kindle app
 Changes only in `android/` don't redeploy the site. To release the app, raise `android/version`,
-commit, and push a matching tag, such as `android-v1.1`: `.github/workflows/android.yml` builds
+commit, and push a matching tag, such as `android-v1.2`: `.github/workflows/android.yml` builds
 and signs the APK and attaches it to a GitHub release, where Settings links to it. It needs the
 **Deployment** environment's secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. **Keep a backup of
-that key:** without it, readers can't update and must reinstall. The app only talks to
-penqalam.com; for your own server, change the address in `android/build.sh`.
+that key:** without it, readers can't update and must reinstall. Besides Amazon, the app only
+talks to penqalam.com; for your own server, change the address in `android/build.sh`.
 
 ## Licence
 Penqalam is free software under the [GNU Affero General Public License v3.0](LICENSE). If you

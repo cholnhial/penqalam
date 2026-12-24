@@ -304,7 +304,7 @@ func TestAddValidation(t *testing.T) {
 		{Title: "", Source: "openlibrary"},
 		{Title: "X", Source: "somewhere"},
 		{Title: "X", Source: "openlibrary", ISBN: "123"},
-		{Title: "X", Source: "openlibrary", CoverKey: "gb:abcDEF12345"}, // cover from the wrong catalog
+		{Title: "X", Source: "openlibrary", CoverKey: "kd:abcDEF12345"}, // only the Kindle app sets these
 		{Title: "X", Source: "openlibrary", CoverKey: "ol:../../x"},
 		{Title: "X", Source: "openlibrary", SourceID: "OL1M/../../"},
 	}
@@ -317,6 +317,9 @@ func TestAddValidation(t *testing.T) {
 	expect(t, h.do("POST", "/api/books", map[string]any{}, c), 400, "invalid_book")
 	expect(t, h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": "  "}}, c), 400, "invalid_book")
 	expect(t, h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": "X", "isbn": "nope"}}, c), 400, "invalid_isbn")
+
+	// An Open Library book may come with Google's cover.
+	expect(t, h.do("POST", "/api/books", map[string]any{"info": catalog.Info{Title: "Y", Source: "openlibrary", SourceID: "OL2M", CoverKey: "gb:abcDEF12345"}}, c), 201, "")
 
 	// Long and messy values are trimmed, not rejected.
 	r := h.do("POST", "/api/books", map[string]any{"info": catalog.Info{

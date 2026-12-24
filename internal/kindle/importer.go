@@ -1,6 +1,9 @@
 package kindle
 
 import (
+	"bytes"
+	"errors"
+	"image/jpeg"
 	"net/http"
 	"regexp"
 	"strings"
@@ -22,7 +25,8 @@ type planBook struct {
 	Annotated string `json:"annotated"`
 }
 
-// handlePlan answers which of the reader's Kindle books need reading this time.
+// handlePlan answers which of the reader's Kindle books need reading this time, and
+// which covers to send: those of the books read, and any still missing.
 func (s *Service) handlePlan(w http.ResponseWriter, r *http.Request, u reader) {
 	var in struct {
 		Books []planBook `json:"books"`
@@ -46,16 +50,26 @@ func (s *Service) handlePlan(w http.ResponseWriter, r *http.Request, u reader) {
 		httpx.Internal(w, "kindle: plan", err)
 		return
 	}
-	read := []string{}
+	covered, err := s.store.covered(r.Context(), u.id)
+	if err != nil {
+		httpx.Internal(w, "kindle: plan covers", err)
+		return
+	}
+	read, covers := []string{}, []string{}
 	for _, b := range in.Books {
 		if !asinPattern.MatchString(b.ASIN) || removed[b.ASIN] {
 			continue
 		}
-		if last, ok := seen[b.ASIN]; in.All || !ok || !unchanged(last, clean(b.Annotated, 100)) {
+		last, ok := seen[b.ASIN]
+		again := in.All || !ok || !unchanged(last, clean(b.Annotated, 100))
+		if again {
 			read = append(read, b.ASIN)
 		}
+		if again || !covered[b.ASIN] {
+			covers = append(covers, b.ASIN)
+		}
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"read": read})
+	httpx.JSON(w, http.StatusOK, map[string]any{"read": read, "covers": covers})
 }
 
 // unchanged: nothing can have been highlighted since the last full read.
@@ -151,6 +165,44 @@ func (s *Service) handleBook(w http.ResponseWriter, r *http.Request, u reader) {
 		}
 	}
 	httpx.JSON(w, http.StatusOK, res)
+}
+
+// handleCover takes the cover Kindle shows for a book. It replaces the catalogs' one.
+func (s *Service) handleCover(w http.ResponseWriter, r *http.Request, u reader) {
+	var in struct {
+		ASIN  string `json:"asin"`
+		Image []byte `json:"image"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	if !asinPattern.MatchString(in.ASIN) || !goodCover(in.Image) {
+		httpx.Error(w, http.StatusBadRequest, "invalid", "That cover couldn't be used.")
+		return
+	}
+	err := s.store.setCover(r.Context(), u.id, in.ASIN, in.Image, s.now())
+	if errors.Is(err, errNotFound) {
+		httpx.Error(w, http.StatusNotFound, "not_found", "That book isn't in the library.")
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, "kindle: cover", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// goodCover: a whole JPEG of a sensible size. Amazon's stand-in for no cover is a single pixel.
+func goodCover(b []byte) bool {
+	if len(b) == 0 || len(b) > maxCover {
+		return false
+	}
+	c, err := jpeg.DecodeConfig(bytes.NewReader(b))
+	if err != nil || min(c.Width, c.Height) < 50 || max(c.Width, c.Height) > 1200 {
+		return false
+	}
+	_, err = jpeg.Decode(bytes.NewReader(b))
+	return err == nil
 }
 
 func (s *Service) handleDone(w http.ResponseWriter, r *http.Request, u reader) {

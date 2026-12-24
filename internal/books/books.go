@@ -137,8 +137,19 @@ func (s *Service) handleCover(w http.ResponseWriter, r *http.Request) {
 	if size == "" {
 		size = "M"
 	}
-	data, ct, err := s.cat.Cover(r.Context(), r.PathValue("src"), r.PathValue("id"), size)
+	var data []byte
+	var ct string
+	var err error
+	if src, id := r.PathValue("src"), r.PathValue("id"); src == "kd" {
+		data, err = s.store.kindleCover(r.Context(), id)
+		ct = "image/jpeg" // checked when it came in; there is one size
+	} else {
+		data, ct, err = s.cat.Cover(r.Context(), src, id, size)
+	}
 	switch {
+	case errors.Is(err, errNotFound):
+		httpx.Error(w, http.StatusNotFound, "not_found", "No cover.")
+		return
 	case errors.Is(err, catalog.ErrBadCover):
 		httpx.Error(w, http.StatusBadRequest, "bad_cover", "Unknown cover.")
 		return
@@ -533,14 +544,13 @@ func cleanInfo(in catalog.Info) (catalog.Info, string) {
 	if in.PageCount > 0 && in.PageCount < 100000 {
 		out.PageCount = in.PageCount
 	}
-	prefix := map[string]string{"openlibrary": "ol:", "googlebooks": "gb:"}[in.Source]
-	if prefix == "" {
+	if in.Source != "openlibrary" && in.Source != "googlebooks" {
 		return out, "Unknown book catalog."
 	}
 	if !sourceIDPattern.MatchString(in.SourceID) {
 		return out, "Unknown book record."
 	}
-	if in.CoverKey != "" && (!strings.HasPrefix(in.CoverKey, prefix) || !catalog.ValidCoverKey(in.CoverKey)) {
+	if in.CoverKey != "" && !catalog.ValidCoverKey(in.CoverKey) { // either catalog's: one may lend the other a cover
 		return out, "Unknown cover."
 	}
 	return out, ""

@@ -115,7 +115,7 @@
     {/if}
     {#if device === 'android' && !needsApp}
       <p class="mt-3 text-sm text-muted-foreground">
-        New phone, or the app asks for an update? <a class="font-medium text-foreground underline underline-offset-4" href={appDownload}>Get the app</a>.
+        New phone, missing Kindle covers, or the app asks for an update? <a class="font-medium text-foreground underline underline-offset-4" href={appDownload}>Get the app</a>.
       </p>
     {/if}
     {#if status.linked}

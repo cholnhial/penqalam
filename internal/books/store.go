@@ -36,7 +36,7 @@ var errNotFound = errors.New("books: not found")
 type store struct{ db *sql.DB }
 
 const bookColumns = `id, title, subtitle, authors, COALESCE(isbn, ''), publisher, published, page_count,
-	source, source_id, cover_key, cover_color, info_status = 'missing', created_at, COALESCE(last_opened_at, 0),
+	source, source_id, cover_key, cover_color, info_status = 'missing' AND cover_key NOT LIKE 'kd:%', created_at, COALESCE(last_opened_at, 0),
 	(SELECT COUNT(*) FROM highlights h WHERE h.book_id = books.id)`
 
 func scanBook(row interface{ Scan(...any) error }) (*Book, error) {
@@ -109,13 +109,14 @@ func (s store) insert(ctx context.Context, userID int64, nb newBook, now time.Ti
 }
 
 // fillInfo replaces a book's catalog info after a successful refresh. The ISBN is only set if
-// no other book of the user has it.
+// no other book of the user has it. A cover from Kindle stays.
 func (s store) fillInfo(ctx context.Context, userID, id int64, info catalog.Info, now time.Time) error {
 	authors, _ := json.Marshal(nonNil(info.Authors))
 	// Numbered parameters: ?11 ISBN, ?12 book id, ?13 user id.
 	_, err := s.db.ExecContext(ctx, `UPDATE books SET
 		title = ?1, subtitle = ?2, authors = ?3, publisher = ?4, published = ?5, page_count = ?6,
-		source = ?7, source_id = ?8, cover_key = ?9, info_status = 'ok', updated_at = ?10,
+		source = ?7, source_id = ?8,
+		cover_key = CASE WHEN cover_key LIKE 'kd:%' THEN cover_key ELSE ?9 END, info_status = 'ok', updated_at = ?10,
 		isbn = CASE
 			WHEN ?11 = '' THEN isbn
 			WHEN EXISTS (SELECT 1 FROM books o WHERE o.user_id = ?13 AND o.isbn = ?11 AND o.id != ?12) THEN isbn
@@ -124,6 +125,15 @@ func (s store) fillInfo(ctx context.Context, userID, id int64, info catalog.Info
 		info.Title, info.Subtitle, string(authors), info.Publisher, info.Published, info.PageCount,
 		info.Source, info.SourceID, info.CoverKey, now.Unix(), info.ISBN, id, userID)
 	return err
+}
+
+// kindleCover is a cover the Kindle app sent, by its hash.
+func (s store) kindleCover(ctx context.Context, hash string) (image []byte, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT image FROM kindle_covers WHERE hash = ? LIMIT 1`, hash).Scan(&image)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errNotFound
+	}
+	return image, err
 }
 
 func (s store) markOpened(ctx context.Context, userID, id int64, now time.Time) error {

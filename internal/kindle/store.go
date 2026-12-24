@@ -307,6 +307,49 @@ func findOrAddBook(ctx context.Context, tx *sql.Tx, userID int64, in inBook, now
 	return id, true, err
 }
 
+// covered are the reader's books that have their cover from Kindle.
+func (s store) covered(ctx context.Context, userID int64) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kindle_asin FROM books WHERE user_id = ? AND kindle_asin IS NOT NULL AND cover_key LIKE 'kd:%'`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var asin string
+		if err := rows.Scan(&asin); err != nil {
+			return nil, err
+		}
+		out[asin] = true
+	}
+	return out, rows.Err()
+}
+
+// setCover saves a book's cover from Kindle. The key changes with the image, so browsers never
+// show an old one.
+func (s store) setCover(ctx context.Context, userID int64, asin string, image []byte, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	key := hex.EncodeToString(hash(string(image)))
+	var id int64
+	err = tx.QueryRowContext(ctx, `UPDATE books SET cover_key = ?, updated_at = ? WHERE user_id = ? AND kindle_asin = ? RETURNING id`,
+		"kd:"+key, now.Unix(), userID, asin).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO kindle_covers (book_id, hash, image) VALUES (?, ?, ?)
+		ON CONFLICT (book_id) DO UPDATE SET hash = excluded.hash, image = excluded.image`, id, key, image); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // nextToFill is an imported book whose details are still missing and that wasn't tried yet.
 func (s store) nextToFill(ctx context.Context, tried map[int64]bool, since time.Time) (userID, bookID int64, err error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT user_id, id FROM books
