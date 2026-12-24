@@ -286,9 +286,9 @@ func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"book": b})
 }
 
-// lookup finds a book in the catalogs: by ISBN when known, otherwise by title (and author),
-// accepting only a result with the same title so a near miss doesn't replace the book. A long
-// title ("Deep Work: Rules for … (A Series Book 1)") is tried in full, then by its first part.
+// lookup finds a book in the catalogs: by ISBN when known, otherwise by title and first author.
+// A long title ("Deep Work: Rules for … (A Series Book 1)") is tried in full, then by its first
+// part, and the closest result wins. A book found by part of its title keeps its own.
 func (s *Service) lookup(ctx context.Context, b *Book) (*catalog.Info, error) {
 	if b.ISBN != "" {
 		return s.cat.ByISBN(ctx, b.ISBN)
@@ -297,34 +297,94 @@ func (s *Service) lookup(ctx context.Context, b *Book) (*catalog.Info, error) {
 	if short := shortTitle(b.Title); short != b.Title {
 		titles = append(titles, short)
 	}
+	names := strings.Join(b.Authors, ", ")
+	var best *catalog.Info
+	bestRank, failed := 0, false
 	for _, title := range titles {
 		q := title
 		if len(b.Authors) > 0 {
-			q += " " + b.Authors[0]
+			q += " " + firstAuthor(b.Authors[0])
 		}
 		res, err := s.cat.Search(ctx, q)
-		if errors.Is(err, catalog.ErrNotFound) {
-			continue
+		if err != nil && !errors.Is(err, catalog.ErrNotFound) {
+			if !errors.Is(err, catalog.ErrUnavailable) {
+				return nil, err
+			}
+			failed = true // the shorter title may still be found
 		}
-		if err != nil {
-			return nil, err
-		}
-		for _, same := range []func(a, b string) bool{sameTitle, SameTitle} { // the exact title first
-			for i := range res {
-				if !same(res[i].Title, b.Title) {
-					continue
-				}
-				if !sameTitle(res[i].Title, b.Title) {
-					if !SameAuthor(res[i].Authors, strings.Join(b.Authors, ", ")) || otherSubtitle(b.Title, res[i].Subtitle) {
-						continue
-					}
-					res[i].Title = b.Title // found by part of its title: it keeps its own
-				}
-				return &res[i], nil
+		for i := range res {
+			if r := closeness(b.Title, names, &res[i]); r > bestRank {
+				best, bestRank = &res[i], r
 			}
 		}
+		if bestRank >= rankSubtitle+rankExact { // with a cover
+			break
+		}
 	}
-	return nil, catalog.ErrNotFound
+	switch {
+	case best == nil && failed:
+		return nil, catalog.ErrUnavailable
+	case best == nil:
+		return nil, catalog.ErrNotFound
+	}
+	if bestRank >= rankOtherSubtitle && bestRank < rankShort {
+		best.ISBN = "" // another edition, perhaps: its cover will do, its number won't
+	}
+	if !sameTitle(best.Title, b.Title) {
+		best.Title = b.Title
+	}
+	return best, nil
+}
+
+// How well a catalog's book fits, from "no" (0) up; closeness adds to it for a cover.
+const (
+	rankOtherAuthor   = 1 // the same title; the reader may have mistyped the author
+	rankOtherSubtitle = 2 // the same main title and author, sold with another subtitle
+	rankShort         = 4 // the same main title; one of the two has no subtitle
+	rankSubtitle      = 6
+	rankExact         = 8
+)
+
+func closeness(title, authors string, in *catalog.Info) int {
+	rank := 0
+	switch {
+	case in.EditionTitle != "" && !sameTitle(in.EditionTitle, in.Title) && SameAuthor(in.Authors, authors) && SameTitle(in.EditionTitle, title):
+		rank = rankShort // a translation: the work goes by another title
+	case !SameAuthor(in.Authors, authors):
+		if sameTitle(in.Title, title) {
+			return rankOtherAuthor
+		}
+		return 0
+	case sameTitle(in.Title, title):
+		rank = rankExact
+	case in.Subtitle != "" && sameTitle(in.Title+" "+in.Subtitle, title):
+		rank = rankSubtitle
+	case !SameTitle(in.Title, title):
+		return 0
+	case in.Subtitle != "" && !sameTitle(shortTitle(title), title) && otherSubtitle(title, in.Subtitle):
+		if authors == "" {
+			return 0
+		}
+		rank = rankOtherSubtitle
+	default:
+		rank = rankShort
+	}
+	switch {
+	case in.CoverKey == "":
+	case rank >= rankShort:
+		rank += rankExact // a book the reader can recognise beats a closer title without a cover
+	default:
+		rank++
+	}
+	return rank
+}
+
+// firstAuthor of a Kindle author line: "Gene Kim, Jez Humble, and Nicole Forsgren".
+func firstAuthor(s string) string {
+	for _, sep := range []string{", ", " and ", " & "} {
+		s, _, _ = strings.Cut(s, sep)
+	}
+	return s
 }
 
 // FillInfo looks up a book whose info is missing and fills it in, as Refresh does.
@@ -462,17 +522,24 @@ func sameTitle(a, b string) bool {
 		for _, art := range []string{"the ", "a ", "an "} {
 			s = strings.TrimPrefix(s, art)
 		}
-		return s
+		return strings.ReplaceAll(s, "isation", "ization")
 	}
 	return norm(a) != "" && norm(a) == norm(b)
 }
 
-// shortTitle is the part of a title before its subtitle or series.
+var editionEnd = regexp.MustCompile(`(?i),? +(\d+(st|nd|rd|th)|second|third|revised) edition$`)
+
+// shortTitle is the part of a title before its subtitle, series or edition.
 func shortTitle(s string) string {
+	short := s
 	if i := strings.IndexAny(s, ":("); i > 0 {
-		if short := strings.TrimSpace(s[:i]); short != "" {
-			return short
-		}
+		short = s[:i]
+	}
+	for _, dash := range []string{" – ", " — ", " - "} {
+		short, _, _ = strings.Cut(short, dash)
+	}
+	if short = strings.TrimSpace(editionEnd.ReplaceAllString(strings.TrimSpace(short), "")); short != "" {
+		return short
 	}
 	return s
 }

@@ -102,6 +102,9 @@
     {/if}
     {#if device === 'android' && !needsApp}
       <p class="mt-3 text-sm text-muted-foreground">
+        Deleted an imported book by mistake? <strong class="text-foreground">Read every book again</strong> in the app brings it back.
+      </p>
+      <p class="mt-2 text-sm text-muted-foreground">
         New phone, or the app asks for an update? <a class="font-medium text-foreground underline underline-offset-4" href={appDownload}>Get the app</a>.
       </p>
     {/if}

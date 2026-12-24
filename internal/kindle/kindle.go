@@ -45,12 +45,12 @@ type Service struct {
 	now       func() time.Time
 	wake      chan struct{}
 	fillEvery time.Duration
-	fillPause time.Duration // after the catalogs were unavailable
+	fillPause time.Duration // before trying again the books the catalogs were unavailable for
 }
 
 func New(db *sql.DB, authSvc *auth.Service, fill Filler, users string) *Service {
 	return &Service{store: store{db: db}, auth: authSvc, fill: fill, users: users, limits: httpx.NewLimiter(),
-		now: time.Now, wake: make(chan struct{}, 1), fillEvery: 3 * time.Second, fillPause: 5 * time.Minute}
+		now: time.Now, wake: make(chan struct{}, 1), fillEvery: 3 * time.Second, fillPause: 30 * time.Minute}
 }
 
 // Describe says who may import, for the startup log. It names nobody.
@@ -168,7 +168,6 @@ func (s *Service) Run(ctx context.Context) {
 			err = s.fill.FillInfo(c, u, id)
 			cancel()
 			if errors.Is(err, catalog.ErrUnavailable) {
-				wait = s.fillPause
 				later = append(later, id)
 			}
 			tried[id] = true // found, or not in the catalogs: Refresh book info is still there
@@ -176,7 +175,7 @@ func (s *Service) Run(ctx context.Context) {
 			for _, id := range later {
 				delete(tried, id)
 			}
-			later, wait = nil, 0
+			later, wait = nil, s.fillPause
 		case !errors.Is(err, errNotFound) && ctx.Err() == nil:
 			log.Printf("kindle: next book to look up: %v", err)
 			wait = time.Minute

@@ -130,6 +130,29 @@ func (s store) readBooks(ctx context.Context, userID int64) (map[string]bookRead
 	return read, removed, rows.Err()
 }
 
+// bringBack lets books the reader deleted here be imported again, as if never read. Highlights
+// deleted on their own stay deleted.
+func (s store) bringBack(ctx context.Context, userID int64, list []planBook) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, b := range list {
+		res, err := tx.ExecContext(ctx, `DELETE FROM kindle_removed WHERE user_id = ? AND asin = ? AND kindle_id = ''`, userID, b.ASIN)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM kindle_books WHERE user_id = ? AND asin = ?`, userID, b.ASIN); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // --- importing ---
 
 // version identifies a highlight's text and note, to tell an edit made here from an import.

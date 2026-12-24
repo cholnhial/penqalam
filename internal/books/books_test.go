@@ -25,6 +25,7 @@ type fakeCatalog struct {
 	search  []catalog.Info
 	err     error // returned by every call when set
 	queries []string
+	failFor string // searches with this in them are unavailable
 }
 
 func (f *fakeCatalog) ByISBN(_ context.Context, isbn string) (*catalog.Info, error) {
@@ -44,6 +45,9 @@ func (f *fakeCatalog) Search(_ context.Context, q string) ([]catalog.Info, error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.queries = append(f.queries, q)
+	if f.failFor != "" && strings.Contains(q, f.failFor) {
+		return nil, catalog.ErrUnavailable
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -416,18 +420,67 @@ func TestRefreshLongTitle(t *testing.T) {
 	}
 }
 
-// Half a title isn't enough for another author's book, or for one with another subtitle.
-func TestRefreshDoesNotSwapBooks(t *testing.T) {
+// What a Kindle title is looked up by, and which result it takes.
+func TestLookupKindleTitles(t *testing.T) {
 	h := newHarness(t)
 	c := h.signIn("a@example.com")
-	for _, found := range []catalog.Info{
-		{Title: "Sapiens", Authors: []string{"Someone Else"}},
-		{Title: "Sapiens", Subtitle: "A Brief History of Humankind", Authors: []string{"Yuval Noah Harari"}},
+	by := func(title, subtitle, author, cover string) catalog.Info {
+		return catalog.Info{Title: title, Subtitle: subtitle, Authors: []string{author}, ISBN: "9780306406157", CoverKey: cover, Source: "openlibrary", SourceID: "OL1M"}
+	}
+	for _, tc := range []struct {
+		name, title, author string
+		found               []catalog.Info
+		cover, isbn         string // cover "" means not found
+	}{
+		{"another author", "Sapiens: A Graphic History", "Yuval Noah Harari", []catalog.Info{by("Sapiens", "", "Someone Else", "ol:1")}, "", ""},
+		{"the right volume, though another comes first", "Binti: The Night Masquerade", "Nnedi Okorafor",
+			[]catalog.Info{by("Binti", "The Complete Trilogy", "Nnedi Okorafor", "ol:1"), by("Binti: The Night Masquerade", "", "Nnedi Okorafor", "ol:2")}, "ol:2", "9780306406157"},
+		{"the same subtitle, kept apart", "Chaos: Making a New Science", "James Gleick",
+			[]catalog.Info{by("Chaos", "The Other One", "James Gleick", "ol:1"), by("Chaos", "making a new science", "James Gleick", "ol:2")}, "ol:2", "9780306406157"},
+		{"sold with another subtitle: the cover, but not that edition's ISBN", "Behave: The bestselling exploration of why humans behave", "Robert M Sapolsky",
+			[]catalog.Info{by("Behave", "The Biology of Humans at Our Best and Worst", "Robert M. Sapolsky", "ol:3")}, "ol:3", ""},
+		{"one with a cover first", "Dopamine Nation: Why our Addiction", "Dr Anna Lembke",
+			[]catalog.Info{by("Dopamine Nation", "", "Anna Lembke", ""), by("Dopamine Nation", "", "Anna Lembke", "ol:4")}, "ol:4", "9780306406157"},
+		{"a closer title without a cover", "Games People Play: The Psychology of Human Relationships", "Eric Berne",
+			[]catalog.Info{by("Games People Play: The Psychology of Human Relationships", "", "Eric Berne", ""), by("Games People Play", "", "Eric Berne", "ol:7")}, "ol:7", "9780306406157"},
+		{"an edition", "The DevOps Handbook, 2nd Edition: How to Create World-Class Agility", "Gene Kim, Jez Humble, and Nicole Forsgren",
+			[]catalog.Info{by("The DevOps handbook", "", "Gene Kim", "ol:5")}, "ol:5", "9780306406157"},
+		{"British spelling", "The African Origin of Civilization: Myth or Reality", "Cheikh Anta Diop and Mercer Cook",
+			[]catalog.Info{by("African origin of civilisation", "", "Cheikh Anta Diop", "ol:6")}, "ol:6", "9780306406157"},
 	} {
-		h.cat.set(func(f *fakeCatalog) { f.search = []catalog.Info{found} })
-		r := h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": "Sapiens: A Graphic History", "author": "Yuval Noah Harari"}}, c)
-		id := strconv.Itoa(int(r.body["book"].(map[string]any)["id"].(float64)))
-		expect(t, h.do("POST", "/api/books/"+id+"/refresh", nil, c), 404, "not_found")
+		h.cat.set(func(f *fakeCatalog) { f.search, f.queries = tc.found, nil })
+		r := h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": tc.title, "author": tc.author}}, c)
+		id := idOf(r.book())
+		r = h.do("POST", "/api/books/"+id+"/refresh", nil, c)
+		if tc.cover == "" {
+			expect(t, r, 404, "not_found")
+			continue
+		}
+		b := r.book()
+		isbn, _ := b["isbn"].(string)
+		if r.code != 200 || b["coverKey"] != tc.cover || isbn != tc.isbn || b["title"] != tc.title {
+			t.Errorf("%s: %d %v", tc.name, r.code, r.body)
+		}
+		h.do("DELETE", "/api/books/"+id, nil, c)
+	}
+}
+
+// A catalog failing on the long title doesn't stop the short one, searched with one author.
+func TestLookupGoesOnAfterAFailure(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	long := "Grit: Why Passion and Resilience – The New York Times Bestseller"
+	r := h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": long, "author": "Angela Duckworth and Someone"}}, c)
+	h.cat.set(func(f *fakeCatalog) {
+		f.queries, f.failFor = nil, long
+		f.search = []catalog.Info{{Title: "Grit", Authors: []string{"Angela Duckworth"}, CoverKey: "ol:9", Source: "openlibrary", SourceID: "OL1M"}}
+	})
+	r = h.do("POST", "/api/books/"+idOf(r.book())+"/refresh", nil, c)
+	if r.code != 200 || r.book()["coverKey"] != "ol:9" {
+		t.Errorf("%d %v", r.code, r.body)
+	}
+	if q := h.cat.queries; q[len(q)-1] != "Grit Angela Duckworth" {
+		t.Errorf("searched %q", q)
 	}
 }
 

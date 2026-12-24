@@ -341,7 +341,7 @@ func TestDeletedHereStaysDeleted(t *testing.T) {
 	if len(h.library(c)) != 0 {
 		t.Error("the deleted book came back")
 	}
-	r := h.do("POST", "/api/kindle/app/plan", map[string]any{"all": true, "books": []any{hl{"asin": "B01", "annotated": ""}}}, token)
+	r := h.do("POST", "/api/kindle/app/plan", map[string]any{"all": false, "books": []any{hl{"asin": "B01", "annotated": ""}}}, token)
 	if len(r.body["read"].([]any)) != 0 {
 		t.Error("no need to read a book that was deleted here")
 	}
@@ -441,6 +441,39 @@ func TestValidationAndSize(t *testing.T) {
 	long := strings.Repeat("é", MaxText+10)
 	h.do("POST", send, book("B09", "Long", hl{"id": "k", "text": long}), token)
 	h.counts(h.do("POST", send, book("B09", "Long", hl{"id": "k", "text": long}), token), "added 0 updated 0 kept 1 removed 0 skipped 0")
+}
+
+// Reading every book again brings back deleted books, but not highlights deleted on their own.
+func TestReadingEverythingBringsDeletedBooksBack(t *testing.T) {
+	h := newHarness(t, "*")
+	c := h.signIn("a@example.com")
+	token := h.link(c)
+	other := h.signIn("b@example.com")
+	otherToken := h.link(other)
+	b := book("B01", "Deep Work", hl{"id": "k1", "text": "One", "location": 1}, hl{"id": "k2", "text": "Two", "location": 2})
+	for _, tk := range []string{token, otherToken} {
+		h.counts(h.do("POST", send, b, tk), "added 2 updated 0 kept 0 removed 0 skipped 0")
+	}
+	first := h.saved(c, 0)[0].(map[string]any)["id"]
+	h.want(h.do("DELETE", fmt.Sprintf("/api/highlights/%v", first), nil, c), 204, "")
+	for _, who := range []*http.Cookie{c, other} {
+		h.want(h.do("DELETE", fmt.Sprintf("/api/books/%v", h.library(who)[0].(map[string]any)["id"]), nil, who), 204, "")
+	}
+	plan := func(tk string, all bool) int {
+		r := h.want(h.do("POST", "/api/kindle/app/plan", map[string]any{"all": all, "books": []any{map[string]any{"asin": "B01", "annotated": b["annotated"]}}}, tk), 200, "")
+		return len(r.body["read"].([]any))
+	}
+	h.now = h.now.Add(72 * time.Hour)
+	if plan(token, false) != 0 || plan(token, true) != 1 {
+		t.Fatal("only reading everything should bring it back")
+	}
+	if plan(token, false) != 1 {
+		t.Error("interrupted there, the next sync should still read it")
+	}
+	h.counts(h.do("POST", send, b, token), "added 1 updated 0 kept 0 removed 1 skipped 0")
+	if plan(otherToken, false) != 0 || len(h.library(other)) != 0 {
+		t.Error("another reader's deleted book came back")
+	}
 }
 
 // Books that share a first part and an author mustn't get each other's highlights.

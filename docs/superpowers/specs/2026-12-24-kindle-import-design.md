@@ -84,7 +84,7 @@ PWA (Settings) --one-time code--> Kindle app --books and notes--> Penqalam serve
 | Already imported | Skipped |
 | Text or note changed on Kindle | Updated, unless edited in Penqalam |
 | Edited in Penqalam | Penqalam's version stays |
-| Deleted in Penqalam (highlight or book) | Stays deleted |
+| Deleted in Penqalam (highlight or book) | Stays deleted, except that "Read every book again" brings whole books back |
 | Deleted on Kindle | Stays in Penqalam |
 | Book already in the library | Matched by Amazon's book ID, then by title and author, and joined |
 | New book | Added at once; cover and details fill in from the existing catalogs, a few at a time |

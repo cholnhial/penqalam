@@ -107,7 +107,7 @@ func TestOpenLibrarySearch(t *testing.T) {
 	if len(res) != 2 {
 		t.Fatalf("results = %+v", res)
 	}
-	want := Info{Title: "The Remains of the Day", Authors: []string{"Kazuo Ishiguro"}, ISBN: "9780571154913",
+	want := Info{Title: "The Remains of the Day", EditionTitle: "Remains of the Day", Authors: []string{"Kazuo Ishiguro"}, ISBN: "9780571154913",
 		Publisher: "Faber Faber Inc", Published: "July 1996", Source: "openlibrary", SourceID: "OL7856480M", CoverKey: "ol:95742"}
 	if !equal(res[0], want) {
 		t.Fatalf("got %+v\nwant %+v", res[0], want)

@@ -35,6 +35,12 @@ func (s *Service) handlePlan(w http.ResponseWriter, r *http.Request, u reader) {
 		httpx.Error(w, http.StatusBadRequest, "invalid", "Too many books at once.")
 		return
 	}
+	if in.All {
+		if err := s.store.bringBack(r.Context(), u.id, in.Books); err != nil {
+			httpx.Internal(w, "kindle: bring back", err)
+			return
+		}
+	}
 	seen, removed, err := s.store.readBooks(r.Context(), u.id)
 	if err != nil {
 		httpx.Internal(w, "kindle: plan", err)

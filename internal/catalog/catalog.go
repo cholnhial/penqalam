@@ -17,16 +17,18 @@ import (
 
 // Info is what the catalogs know about one edition of a book.
 type Info struct {
-	Title     string   `json:"title"`
-	Subtitle  string   `json:"subtitle,omitempty"`
-	Authors   []string `json:"authors"`
-	ISBN      string   `json:"isbn,omitempty"`
-	Publisher string   `json:"publisher,omitempty"`
-	Published string   `json:"published,omitempty"`
-	PageCount int      `json:"pageCount,omitempty"`
-	Source    string   `json:"source"`             // "openlibrary" | "googlebooks"
-	SourceID  string   `json:"sourceId"`           // e.g. "OL7856480M" or a Google volume id
-	CoverKey  string   `json:"coverKey,omitempty"` // "ol:<id>" or "gb:<volume id>"
+	Title    string `json:"title"`
+	Subtitle string `json:"subtitle,omitempty"`
+	// EditionTitle is the found edition's own title, which a translated work's may differ from.
+	EditionTitle string   `json:"-"`
+	Authors      []string `json:"authors"`
+	ISBN         string   `json:"isbn,omitempty"`
+	Publisher    string   `json:"publisher,omitempty"`
+	Published    string   `json:"published,omitempty"`
+	PageCount    int      `json:"pageCount,omitempty"`
+	Source       string   `json:"source"`             // "openlibrary" | "googlebooks"
+	SourceID     string   `json:"sourceId"`           // e.g. "OL7856480M" or a Google volume id
+	CoverKey     string   `json:"coverKey,omitempty"` // "ol:<id>" or "gb:<volume id>"
 }
 
 var (

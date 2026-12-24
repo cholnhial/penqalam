@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -73,11 +74,11 @@ func (o *openLibrary) byISBN(ctx context.Context, isbn string) (*Info, error) {
 }
 
 const olSearchFields = "key,title,subtitle,author_name,first_publish_year,cover_i," +
-	"editions,editions.key,editions.title,editions.isbn,editions.cover_i,editions.publish_date,editions.publisher,editions.number_of_pages_median"
+	"editions,editions.key,editions.title,editions.language,editions.isbn,editions.cover_i,editions.publish_date,editions.publisher,editions.number_of_pages_median"
 
-// search returns works, each described by its best-matching edition.
+// search returns works, each described by its best-matching edition, an English one if it can.
 func (o *openLibrary) search(ctx context.Context, q string) ([]Info, error) {
-	u := o.base + "/search.json?limit=12&fields=" + url.QueryEscape(olSearchFields) + "&q=" + url.QueryEscape(q)
+	u := o.base + "/search.json?limit=12&lang=en&fields=" + url.QueryEscape(olSearchFields) + "&q=" + url.QueryEscape(q)
 	body, err := o.c.get(ctx, u)
 	if err != nil {
 		return nil, err
@@ -93,6 +94,8 @@ func (o *openLibrary) search(ctx context.Context, q string) ([]Info, error) {
 			Editions  struct {
 				Docs []struct {
 					Key         string   `json:"key"`
+					Title       string   `json:"title"`
+					Language    []string `json:"language"`
 					ISBN        []string `json:"isbn"`
 					CoverID     int      `json:"cover_i"`
 					PublishDate []string `json:"publish_date"`
@@ -124,7 +127,9 @@ func (o *openLibrary) search(ctx context.Context, q string) ([]Info, error) {
 			e := d.Editions.Docs[0]
 			info.SourceID = strings.TrimPrefix(e.Key, "/books/")
 			info.ISBN = firstISBN13(e.ISBN)
-			if e.CoverID > 0 {
+			info.EditionTitle = strings.TrimSpace(e.Title)
+			// A translation's cover only when the work has none of its own.
+			if english := len(e.Language) == 0 || slices.Contains(e.Language, "eng"); e.CoverID > 0 && (english || cover == 0) {
 				cover = e.CoverID
 			}
 			if len(e.PublishDate) > 0 {
