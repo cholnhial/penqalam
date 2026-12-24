@@ -476,6 +476,41 @@ func TestReadingEverythingBringsDeletedBooksBack(t *testing.T) {
 	}
 }
 
+// Settings' Re-import all books: the next ordinary sync reads everything, deleted books too.
+func TestReimportFromSettings(t *testing.T) {
+	h := newHarness(t, "*")
+	c, other := h.signIn("a@example.com"), h.signIn("b@example.com")
+	token, otherToken := h.link(c), h.link(other)
+	gone, kept := book("B01", "Deep Work", h1("Words", "")), book("B02", "Emma", h1("Words", ""))
+	for _, tk := range []string{token, otherToken} {
+		h.do("POST", send, gone, tk)
+		h.do("POST", send, kept, tk)
+	}
+	for _, who := range []*http.Cookie{c, other} {
+		for _, b := range h.library(who) {
+			if m := b.(map[string]any); m["title"] == "Deep Work" {
+				h.want(h.do("DELETE", fmt.Sprintf("/api/books/%v", m["id"]), nil, who), 204, "")
+			}
+		}
+	}
+	h.now = h.now.Add(72 * time.Hour)
+	plan := func(tk string) int {
+		list := []any{map[string]any{"asin": "B01", "annotated": gone["annotated"]}, map[string]any{"asin": "B02", "annotated": gone["annotated"]}}
+		return len(h.want(h.do("POST", "/api/kindle/app/plan", map[string]any{"books": list}, tk), 200, "").body["read"].([]any))
+	}
+	h.want(h.do("POST", "/api/kindle/again", nil, nil), 401, "unauthenticated")
+	h.want(h.do("POST", "/api/kindle/again", nil, token), 401, "unauthenticated")
+	if plan(token) != 0 {
+		t.Fatal("nothing changed yet")
+	}
+	h.want(h.do("POST", "/api/kindle/again", nil, c), 204, "")
+	if plan(token) != 2 || plan(otherToken) != 0 {
+		t.Error("should read all of this reader's books, and nobody else's")
+	}
+	h.counts(h.do("POST", send, gone, token), "added 1 updated 0 kept 0 removed 0 skipped 0")
+	h.counts(h.do("POST", send, kept, token), "added 0 updated 0 kept 1 removed 0 skipped 0")
+}
+
 // Books that share a first part and an author mustn't get each other's highlights.
 func TestSimilarTitlesKeptApart(t *testing.T) {
 	h := newHarness(t, "*")

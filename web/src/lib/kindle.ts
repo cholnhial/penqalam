@@ -14,6 +14,8 @@ export type KindleStatus = {
 
 export const getKindle = () => api<KindleStatus>('GET', '/kindle')
 export const kindleCode = () => api<{ code: string }>('POST', '/kindle/code')
+/** Makes the next sync read every book, including ones deleted from the library. */
+export const readAllAgain = () => api<void>('POST', '/kindle/again')
 export const unlinkKindle = () => api<void>('DELETE', '/kindle/link')
 
 export const appDownload = `${repo}/releases/latest/download/penqalam-kindle.apk`

@@ -153,6 +153,22 @@ func (s store) bringBack(ctx context.Context, userID int64, list []planBook) err
 	return tx.Commit()
 }
 
+// forgetReads is bringBack for every book of a reader, and also has the others read again.
+func (s store) forgetReads(ctx context.Context, userID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM kindle_removed WHERE user_id = ? AND kindle_id = ''`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM kindle_books WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // --- importing ---
 
 // version identifies a highlight's text and note, to tell an edit made here from an import.

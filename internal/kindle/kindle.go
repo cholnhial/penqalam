@@ -81,6 +81,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	user := s.auth.RequireUser
 	mux.HandleFunc("GET /api/kindle", user(s.handleStatus))
 	mux.HandleFunc("POST /api/kindle/code", httpx.Guard(s.auth.Origin(), user(s.handleCode)))
+	mux.HandleFunc("POST /api/kindle/again", httpx.Guard(s.auth.Origin(), user(s.handleAgain)))
 	mux.HandleFunc("DELETE /api/kindle/link", httpx.Guard(s.auth.Origin(), user(s.handleUnlink)))
 	// The Kindle app, with its token.
 	app := func(h func(http.ResponseWriter, *http.Request, reader)) http.HandlerFunc {

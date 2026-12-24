@@ -3,17 +3,18 @@
   import { page } from '$app/state'
   import Download from '@lucide/svelte/icons/download'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
   import ShieldCheck from '@lucide/svelte/icons/shield-check'
   import { toast } from 'svelte-sonner'
   import { errorMessage } from '$lib/api'
-  import { appDownload, deviceKind, getKindle, kindleCode, lastSync, openAppLink, unlinkKindle, type KindleStatus } from '$lib/kindle'
+  import { appDownload, deviceKind, getKindle, kindleCode, lastSync, openAppLink, readAllAgain, unlinkKindle, type KindleStatus } from '$lib/kindle'
   import { Button } from '$lib/components/ui/button'
 
   /** The sections above have loaded. */
   let { settled }: { settled: boolean } = $props()
 
   let status = $state<KindleStatus | null>(null)
-  let busy = $state<'' | 'open' | 'unlink'>('')
+  let busy = $state<'' | 'open' | 'all' | 'unlink'>('')
   const device = deviceKind(navigator.userAgent, navigator.maxTouchPoints)
   // Leaving this page for the app proves it's installed.
   let tried = false
@@ -39,9 +40,10 @@
     else if (tried) installed = true
   }
 
-  async function open() {
-    busy = 'open'
+  async function open(all = false) {
+    busy = all ? 'all' : 'open'
     try {
+      if (all) await readAllAgain()
       const { code } = await kindleCode()
       tried = true
       location.href = openAppLink(code, location.origin)
@@ -91,7 +93,7 @@
         {#if needsApp}
           <Button href={appDownload} class="h-11 px-4 text-base"><Download class="size-4" />Get the app</Button>
         {/if}
-        <Button variant={needsApp ? 'outline' : 'default'} class="h-11 px-4 text-base" disabled={!!busy} onclick={open}>
+        <Button variant={needsApp ? 'outline' : 'default'} class="h-11 px-4 text-base" disabled={!!busy} onclick={() => open()}>
           <RefreshCw class="size-4" />{busy === 'open' ? 'Opening…' : 'Sync Kindle'}
         </Button>
       </div>
@@ -100,11 +102,19 @@
         {device === 'apple' ? 'Importing needs an Android phone for now.' : 'To import, open Penqalam on your Android phone and come to Settings.'}
       </p>
     {/if}
+    {#if device === 'android' && status.lastSyncAt}
+      <div class="mt-4 rounded-xl border bg-card p-4">
+        <p class="font-semibold">Import everything again</p>
+        <p class="mt-1 text-sm text-muted-foreground">
+          Brings back Kindle books you deleted from Penqalam. Nothing is added twice, and your edits stay.
+        </p>
+        <Button variant="outline" class="mt-3 h-11 px-4 text-base" disabled={!!busy} onclick={() => open(true)}>
+          <RotateCcw class="size-4" />{busy === 'all' ? 'Opening…' : 'Re-import all books'}
+        </Button>
+      </div>
+    {/if}
     {#if device === 'android' && !needsApp}
       <p class="mt-3 text-sm text-muted-foreground">
-        Deleted an imported book by mistake? <strong class="text-foreground">Read every book again</strong> in the app brings it back.
-      </p>
-      <p class="mt-2 text-sm text-muted-foreground">
         New phone, or the app asks for an update? <a class="font-medium text-foreground underline underline-offset-4" href={appDownload}>Get the app</a>.
       </p>
     {/if}

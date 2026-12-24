@@ -47,6 +47,20 @@ func (s *Service) handleCode(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]string{"code": code})
 }
 
+// handleAgain makes the next sync read every book, including ones the reader deleted here.
+func (s *Service) handleAgain(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFrom(r.Context())
+	if !s.enabled(u.Email) {
+		off(w)
+		return
+	}
+	if err := s.store.forgetReads(r.Context(), u.ID); err != nil {
+		httpx.Internal(w, "kindle: again", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // handleLink links the app's token to the code's account. It answers whose account it is: the app shows
 // that and asks before importing, so a link from someone else can't quietly take a reader's notes.
 func (s *Service) handleLink(w http.ResponseWriter, r *http.Request) {
