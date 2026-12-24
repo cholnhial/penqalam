@@ -118,18 +118,31 @@ func (c *Client) ByISBN(ctx context.Context, raw string) (*Info, error) {
 		return &info, nil
 	}
 	failed := false
+	var found *Info
 	for _, s := range c.sources {
 		info, err := s.byISBN(ctx, isbn)
 		switch {
+		case err == nil && found == nil:
+			found = info
 		case err == nil:
-			c.cache.set(key, info, 24*time.Hour)
-			cp := *info
-			return &cp, nil
+			found.CoverKey = info.CoverKey
 		case errors.Is(err, ErrNotFound):
 		default:
 			log.Printf("catalog: %s ISBN %s: %v", s.name(), isbn, err)
 			failed = true
 		}
+		if found != nil && found.CoverKey != "" {
+			break // the next catalog is only asked for what is missing
+		}
+	}
+	if found != nil {
+		keep := 24 * time.Hour
+		if failed && found.CoverKey == "" {
+			keep = 10 * time.Minute // the catalog that failed may have the cover
+		}
+		c.cache.set(key, found, keep)
+		cp := *found
+		return &cp, nil
 	}
 	if failed {
 		return nil, ErrUnavailable

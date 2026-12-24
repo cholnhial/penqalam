@@ -121,7 +121,7 @@ func (s *Service) handleISBN(w http.ResponseWriter, r *http.Request) {
 	if !s.limit(w, r, "isbn", 3*time.Second, 20) {
 		return
 	}
-	info, err := s.cat.ByISBN(r.Context(), isbn)
+	info, err := s.byISBN(r.Context(), isbn)
 	if err != nil {
 		catalogError(w, err)
 		return
@@ -291,7 +291,7 @@ func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
 // part, and the closest result wins. A book found by part of its title keeps its own.
 func (s *Service) lookup(ctx context.Context, b *Book) (*catalog.Info, error) {
 	if b.ISBN != "" {
-		return s.cat.ByISBN(ctx, b.ISBN)
+		return s.byISBN(ctx, b.ISBN)
 	}
 	titles := []string{b.Title}
 	if short := shortTitle(b.Title); short != b.Title {
@@ -333,7 +333,48 @@ func (s *Service) lookup(ctx context.Context, b *Book) (*catalog.Info, error) {
 	if !sameTitle(best.Title, b.Title) {
 		best.Title = b.Title
 	}
+	s.findCover(ctx, best)
 	return best, nil
+}
+
+func (s *Service) byISBN(ctx context.Context, isbn string) (*catalog.Info, error) {
+	info, err := s.cat.ByISBN(ctx, isbn)
+	if err == nil {
+		s.findCover(ctx, info)
+	}
+	return info, err
+}
+
+// findCover gives a book found without a cover the one of another edition, if there is one: the
+// same title, by the same author. Failing is fine; the book is still found.
+func (s *Service) findCover(ctx context.Context, in *catalog.Info) {
+	if in.CoverKey != "" || len(in.Authors) == 0 {
+		return
+	}
+	if in.ISBN != "" { // another catalog may know this very edition
+		if same, err := s.cat.ByISBN(ctx, in.ISBN); err == nil && same.CoverKey != "" {
+			in.CoverKey = same.CoverKey
+			return
+		}
+	}
+	// By surname: catalogs spell first names differently (Jon, Joe and John Bentley).
+	name := strings.Fields(firstAuthor(in.Authors[0]))
+	if len(name) == 0 {
+		return
+	}
+	res, err := s.cat.Search(ctx, shortTitle(in.Title)+" "+name[len(name)-1])
+	if err != nil {
+		return
+	}
+	best := 0
+	for i := range res {
+		if res[i].CoverKey == "" || len(res[i].Authors) == 0 {
+			continue
+		}
+		if r := closeness(in.Title, strings.Join(in.Authors, ", "), &res[i]); r >= rankShort && r > best {
+			best, in.CoverKey = r, res[i].CoverKey
+		}
+	}
 }
 
 // How well a catalog's book fits, from "no" (0) up; closeness adds to it for a cover.
@@ -400,6 +441,7 @@ func (s *Service) FillInfo(ctx context.Context, userID, id int64) error {
 	if !SameAuthor(info.Authors, strings.Join(b.Authors, ", ")) {
 		return catalog.ErrNotFound // nobody is there to notice another author's book of the same name
 	}
+	info.Title = b.Title // as the reader knows it; catalogs vary in spelling and case
 	fresh, msg := cleanInfo(*info)
 	if msg != "" {
 		return errors.New("books: " + msg)

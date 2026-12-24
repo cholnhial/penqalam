@@ -85,6 +85,7 @@ var remains = catalog.Info{
 
 type harness struct {
 	t   *testing.T
+	svc *Service
 	h   http.Handler
 	cat *fakeCatalog
 	box *mailbox
@@ -108,8 +109,9 @@ func newHarness(t *testing.T) *harness {
 	cat := &fakeCatalog{isbn: map[string]*catalog.Info{remains.ISBN: &remains}, search: []catalog.Info{remains}}
 	mux := http.NewServeMux()
 	a.Routes(mux)
-	New(d, cat, a).Routes(mux)
-	return &harness{t: t, h: mux, cat: cat, box: box}
+	svc := New(d, cat, a)
+	svc.Routes(mux)
+	return &harness{t: t, svc: svc, h: mux, cat: cat, box: box}
 }
 
 type resp struct {
@@ -462,6 +464,49 @@ func TestLookupKindleTitles(t *testing.T) {
 			t.Errorf("%s: %d %v", tc.name, r.code, r.body)
 		}
 		h.do("DELETE", "/api/books/"+id, nil, c)
+	}
+}
+
+// An edition without a cover gets one from another edition of the same book.
+func TestCoverFromAnotherEdition(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	bare := catalog.Info{Title: "Programming Pearls", Authors: []string{"Joe Bentley"}, ISBN: "9788177588583", Publisher: "Pearson", Source: "openlibrary", SourceID: "OL1M"}
+	h.cat.set(func(f *fakeCatalog) {
+		f.isbn = map[string]*catalog.Info{bare.ISBN: &bare}
+		f.search = []catalog.Info{
+			{Title: "Programming Pearls", Authors: []string{"Someone Else"}, CoverKey: "ol:1"},
+			{Title: "More Programming Pearls", Authors: []string{"Jon Bentley"}, CoverKey: "ol:2"},
+			{Title: "Programming Pearls", Authors: []string{"Jon Bentley"}, CoverKey: "ol:3", ISBN: "9780306406157"},
+		}
+	})
+	r := h.do("GET", "/api/catalog/isbn/"+bare.ISBN, nil, c)
+	in, _ := r.body["info"].(map[string]any)
+	if r.code != 200 || in["coverKey"] != "ol:3" || in["isbn"] != bare.ISBN || in["publisher"] != "Pearson" {
+		t.Errorf("only the cover should be borrowed: %d %v", r.code, r.body)
+	}
+	if q := h.cat.queries; q[len(q)-1] != "Programming Pearls Bentley" {
+		t.Errorf("searched %q", q)
+	}
+	h.cat.set(func(f *fakeCatalog) { f.search, f.failFor = nil, "Programming" })
+	if r := h.do("GET", "/api/catalog/isbn/"+bare.ISBN, nil, c); r.code != 200 {
+		t.Errorf("no cover is no reason to fail: %d %v", r.code, r.body)
+	}
+}
+
+// Filling in an imported book keeps the title it came with.
+func TestFillInfoKeepsTheTitle(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	b := h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": "Chaos: Making a New Science", "author": "James Gleick"}}, c).book()
+	h.cat.set(func(f *fakeCatalog) {
+		f.search = []catalog.Info{{Title: "chaos making a new science", Authors: []string{"james gleick"}, CoverKey: "ol:1", Source: "openlibrary", SourceID: "OL1M"}}
+	})
+	if err := h.svc.FillInfo(context.Background(), 1, int64(b["id"].(float64))); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.do("GET", "/api/books/"+idOf(b), nil, c).book(); got["title"] != "Chaos: Making a New Science" || got["coverKey"] != "ol:1" {
+		t.Errorf("%v", got)
 	}
 }
 
