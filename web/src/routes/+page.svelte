@@ -3,7 +3,7 @@
 
   const pageTitle = 'Penqalam: save highlights from printed books with your phone'
   const description =
-    'Photograph a page of any printed book and Penqalam reads it, page number and all, so you can highlight without marking the book. Scan a barcode to add a book, search your highlights, export them as Markdown or CSV. Free, open source, and works in any browser.'
+    'Photograph a page of any printed book and Penqalam reads it, page number and all, so you can highlight without marking the book. Scan a barcode to add a book, search your highlights, export them as Markdown or CSV. Bring in your Kindle highlights with the Android app. Free, open source, and works in any browser.'
   const jsonLd = JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'WebApplication',

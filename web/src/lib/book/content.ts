@@ -8,7 +8,7 @@ import pageSearch from './shots/page-search.webp'
 import settingsReader from './shots/settings-reader.webp'
 
 export type Tint = 'pen' | 'qalam' | 'yellow'
-export type IconName = 'phone' | 'tablet' | 'laptop' | 'house' | 'server' | 'file-md' | 'file-csv' | 'box' | 'shield' | 'scales'
+export type IconName = 'phone' | 'ereader' | 'tablet' | 'laptop' | 'house' | 'server' | 'file-md' | 'file-csv' | 'box' | 'shield' | 'scales'
 
 export type Art =
   | { kind: 'shot'; src: string; alt: string; tint: Tint }
@@ -98,6 +98,17 @@ export const units: Unit[] = [
     art: { kind: 'icons', icons: ['phone', 'tablet', 'laptop'], alt: 'A phone, a tablet and a laptop, drawn in ink', tint: 'qalam' },
   },
   {
+    id: 'kindle',
+    label: 'Kindle highlights',
+    kind: 'feature',
+    title: 'Bring your Kindle highlights too',
+    body: [
+      'Read on a Kindle as well? Our small companion app for Android brings in your Kindle books, highlights and notes, so paper and screen share one library.',
+      'You sign in on Amazon’s own page, on your phone, and we never see your password. It’s Android only for now: create an account, then get the app from Settings.',
+    ],
+    art: { kind: 'icons', icons: ['ereader', 'phone'], alt: 'An e-reader and a phone, drawn in ink', tint: 'yellow' },
+  },
+  {
     id: 'free-or-yours',
     label: 'Free, or host it yourself',
     kind: 'feature',
@@ -167,7 +178,7 @@ export const units: Unit[] = [
     kind: 'legal',
     title: 'Fair use, so it stays free',
     icon: 'scales',
-    updated: 'Last updated 18 December 2026',
+    updated: 'Last updated 24 December 2026',
     columns: [
       [
         {
@@ -196,6 +207,7 @@ export const units: Unit[] = [
           text: [
             'We may change Penqalam or one day stop running it. If we do, we’ll give notice and time to export your highlights.',
             'Penqalam is provided as it is, without warranties. We work to keep it running and your data safe, but can’t promise it will never fail.',
+            'Kindle is a trademark of Amazon, which has no part in Penqalam. Kindle import depends on Amazon’s site and may stop working if it changes.',
             `Run by Chol Nhial Chol: ${contact}.`,
           ],
         },
