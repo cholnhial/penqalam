@@ -132,14 +132,24 @@ func (s store) markOpened(ctx context.Context, userID, id int64, now time.Time) 
 }
 
 func (s store) delete(ctx context.Context, userID, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM books WHERE id = ? AND user_id = ?`, id, userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// A deleted Kindle book is remembered, so the next import doesn't bring it back.
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kindle_removed (user_id, asin)
+		SELECT user_id, kindle_asin FROM books WHERE id = ? AND user_id = ? AND kindle_asin IS NOT NULL`, id, userID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM books WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return errNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 func nonNil(s []string) []string {

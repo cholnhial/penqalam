@@ -248,6 +248,8 @@ func writeBook(b *strings.Builder, e bookExport, level string, dated string) {
 		}
 		if h.PageNumber != "" {
 			fmt.Fprintf(b, "\n— p. %s\n", h.PageNumber)
+		} else if h.Location > 0 {
+			fmt.Fprintf(b, "\n— location %d\n", h.Location)
 		}
 		if h.Note != "" {
 			lines := hardBreaks(strings.Split(strings.ReplaceAll(h.Note, "\r\n", "\n"), "\n"))
@@ -291,13 +293,17 @@ func exportCSV(books []bookExport) ([]byte, error) {
 	buf.WriteString("\uFEFF") // so Excel reads it as UTF-8
 	w := csv.NewWriter(&buf)
 	w.UseCRLF = true
-	if err := w.Write([]string{"book", "authors", "isbn", "page", "highlight", "note", "created"}); err != nil {
+	if err := w.Write([]string{"book", "authors", "isbn", "page", "highlight", "note", "created", "location"}); err != nil {
 		return nil, err
 	}
 	for _, e := range books {
 		for _, h := range e.Highlights {
+			location := ""
+			if h.Location > 0 {
+				location = strconv.FormatInt(h.Location, 10)
+			}
 			row := []string{e.Book.Title, strings.Join(e.Book.Authors, ", "), e.Book.ISBN, h.PageNumber, h.Text, h.Note,
-				time.Unix(h.CreatedAt, 0).UTC().Format("2006-01-02")}
+				time.Unix(h.CreatedAt, 0).UTC().Format("2006-01-02"), location}
 			for i := range row {
 				row[i] = cell(row[i])
 			}

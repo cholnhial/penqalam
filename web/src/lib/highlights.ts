@@ -8,9 +8,15 @@ export type Highlight = {
   note: string
   pageNumber: string
   engine: string
+  /** Kindle's place in the book; 0 when there is none. */
+  location: number
   createdAt: number
   updatedAt: number
 }
+
+/** "p. 12", or "location 1,234" for a Kindle highlight without a page, or ''. */
+export const place = (h: Pick<Highlight, 'pageNumber' | 'location'>) =>
+  h.pageNumber ? `p. ${h.pageNumber}` : h.location ? `location ${h.location.toLocaleString('en')}` : ''
 
 export const listHighlights = async (bookId: number) =>
   (await api<{ highlights: Highlight[] }>('GET', `/books/${bookId}/highlights`)).highlights

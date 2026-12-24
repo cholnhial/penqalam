@@ -285,7 +285,7 @@
     {:else}
       {#each groups as g (g.page)}
         <h3 class="mt-6 font-serif text-base text-muted-foreground" data-testid="highlight-page">
-          {g.page ? `Page ${g.page}` : 'Page not known'}
+          {g.page ? `Page ${g.page}` : g.items.every((h) => h.engine === 'kindle') ? 'From Kindle' : 'Page not known'}
         </h3>
         <ul class="mt-2 grid gap-3">
           {#each g.items as h (h.id)}
@@ -298,7 +298,12 @@
               data-testid="book-highlight"
             >
               <div class="flex items-start gap-2">
-                <p class="min-w-0 flex-1 font-serif text-lg leading-snug whitespace-pre-line">{h.text}</p>
+                <div class="min-w-0 flex-1">
+                  <p class="font-serif text-lg leading-snug whitespace-pre-line">{h.text}</p>
+                  {#if !h.pageNumber && h.location}
+                    <p class="mt-1 text-sm text-muted-foreground">Location {h.location.toLocaleString('en')}</p>
+                  {/if}
+                </div>
                 <div class="flex shrink-0 items-center">
                   <Button variant="ghost" size="icon" class="size-9" aria-label="Copy highlight" onclick={() => copy(h)}>
                     {#if copied === h.id}<Check class="size-4" />{:else}<Copy class="size-4" />{/if}

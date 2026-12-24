@@ -12,7 +12,7 @@
   import { Input } from '$lib/components/ui/input'
   import { Skeleton } from '$lib/components/ui/skeleton'
   import { errorMessage } from '$lib/api'
-  import { searchHighlights, type SearchResult } from '$lib/highlights'
+  import { place, searchHighlights, type SearchResult } from '$lib/highlights'
   import { marks } from '$lib/marks'
 
   const desktop = new MediaQuery('min-width: 768px')
@@ -73,7 +73,7 @@
 
   // " · Jonathan Haidt · p. 164" after the title (built here: Svelte trims spaces inside tags).
   const where = (r: SearchResult) =>
-    [r.book.authors.join(', '), r.pageNumber && `p. ${r.pageNumber}`].filter(Boolean).map((s) => ` · ${s}`).join('')
+    [r.book.authors.join(', '), place(r)].filter(Boolean).map((s) => ` · ${s}`).join('')
 </script>
 
 <svelte:head><title>Search · Penqalam</title></svelte:head>

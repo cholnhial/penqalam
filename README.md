@@ -44,6 +44,7 @@ Environment:
 | `GOOGLE_BOOKS_API_KEY` | unset | enables Google Books as the second book catalog; without it only Open Library is used |
 | `OPENLIBRARY_BASE_URL`, `OPENLIBRARY_COVERS_URL`, `GOOGLE_BOOKS_BASE_URL`, `GOOGLE_BOOKS_COVERS_URL` | the public APIs | for tests (CI points Open Library at a closed port) |
 | `OPENROUTER_COMMUNITY_API_KEY` | unset | turns on the free reader: this OpenRouter key reads pages first (Claude Haiku 5.5, 30 pages a reader a day) while its account has credit |
+| `KINDLE_IMPORT_USERS` | unset | who may import from Kindle: emails separated by commas, `*` for everyone, unset for nobody |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | for tests (a fake OpenRouter) |
 
 ## Accounts
@@ -98,6 +99,8 @@ Capture asks which book the page is from. A floating search finds a phrase on th
 
 ## Highlights
 Highlights are saved to the book as they're made, each with the page number read from the photo (editable) and which decoder read the page (`internal/highlights`).
+
+**Importing from Kindle** (in progress; `internal/kindle`): an Android app reads the reader's Kindle notebook on their own phone and sends only the books and notes here. It is linked with a one-time code and gets a token that can import and nothing else; Amazon sign-ins never reach the server. Importing again adds only what's new, keeps edits made in Penqalam and doesn't bring back what was deleted.
 The server keeps only the highlight: no page photo and no page text. The open page (its text, photo and highlights) stays on the phone in IndexedDB until the reader takes a new photo or picks another book (`web/src/lib/capture/current.svelte.ts`), and is cleared on sign-out.
 
 API (`/api/…`, signed in): `GET books/{id}/highlights` (sorted by page, then by time), `POST books/{id}/highlights` (`{text, pageNumber, engine}` → 201), `PATCH highlights/{id}` (`{text?, pageNumber?, note?}`), `DELETE highlights/{id}` (204).

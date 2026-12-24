@@ -98,10 +98,10 @@ func TestExportBookCSV(t *testing.T) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	day := time.Now().UTC().Format("2006-01-02")
-	want := "\uFEFFbook,authors,isbn,page,highlight,note,created\r\n" +
-		"The Righteous Mind,Jonathan Haidt,9780307455772,135,There’s nothing transcendental about them.,\"Hume\r\nreason is the slave of the passions\"," + day + "\r\n" +
-		"The Righteous Mind,Jonathan Haidt,9780307455772,164,\"“shall certainly roast them at a Fire;\r\n\r\nand as often as their skins are burnt through\",\"'=HYPERLINK(\"\"http://evil.example\"\")\"," + day + "\r\n" +
-		"The Righteous Mind,Jonathan Haidt,9780307455772,,A passage without a page.,," + day + "\r\n"
+	want := "\uFEFFbook,authors,isbn,page,highlight,note,created,location\r\n" +
+		"The Righteous Mind,Jonathan Haidt,9780307455772,135,There’s nothing transcendental about them.,\"Hume\r\nreason is the slave of the passions\"," + day + ",\r\n" +
+		"The Righteous Mind,Jonathan Haidt,9780307455772,164,\"“shall certainly roast them at a Fire;\r\n\r\nand as often as their skins are burnt through\",\"'=HYPERLINK(\"\"http://evil.example\"\")\"," + day + ",\r\n" +
+		"The Righteous Mind,Jonathan Haidt,9780307455772,,A passage without a page.,," + day + ",\r\n"
 	if got := rec.Body.String(); got != want {
 		t.Fatalf("csv:\n%q\nwant:\n%q", got, want)
 	}
@@ -137,7 +137,7 @@ func TestExportAll(t *testing.T) {
 	}
 	rec = h.raw("/api/export?format=csv", cookie)
 	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(rec.Body.String(), "\uFEFF"))).ReadAll()
-	if err != nil || len(rows) != 5 || strings.Join(rows[1], "|") != "Arabic: الكتاب|A. Writer||xii|قلم||"+day {
+	if err != nil || len(rows) != 5 || strings.Join(rows[1], "|") != "Arabic: الكتاب|A. Writer||xii|قلم||"+day+"|" {
 		t.Fatalf("all csv (%d rows, %v):\n%s", len(rows), err, rec.Body)
 	}
 }

@@ -55,7 +55,7 @@ func matches(r Result, ws []string) bool {
 
 // search returns the reader's matching highlights, newest first, at most limit, and how many matched.
 func (s store) search(ctx context.Context, userID int64, ws []string, limit int) ([]Result, int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT h.id, h.book_id, h.text, h.note, h.page_number, h.engine,
+	rows, err := s.db.QueryContext(ctx, `SELECT h.id, h.book_id, h.text, h.note, h.page_number, h.engine, h.location,
 		h.created_at, h.updated_at, b.title, b.authors
 		FROM highlights h JOIN books b ON b.id = h.book_id AND b.user_id = h.user_id
 		WHERE h.user_id = ? ORDER BY h.created_at DESC, h.id DESC`, userID)
@@ -67,7 +67,7 @@ func (s store) search(ctx context.Context, userID int64, ws []string, limit int)
 	for rows.Next() {
 		var r Result
 		var authors string
-		if err := rows.Scan(&r.ID, &r.BookID, &r.Text, &r.Note, &r.PageNumber, &r.Engine,
+		if err := rows.Scan(&r.ID, &r.BookID, &r.Text, &r.Note, &r.PageNumber, &r.Engine, &r.Location,
 			&r.CreatedAt, &r.UpdatedAt, &r.Book.Title, &authors); err != nil {
 			return nil, 0, err
 		}

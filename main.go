@@ -21,6 +21,7 @@ import (
 	"github.com/cholnhial/penqalam/internal/db"
 	"github.com/cholnhial/penqalam/internal/decode"
 	"github.com/cholnhial/penqalam/internal/highlights"
+	"github.com/cholnhial/penqalam/internal/kindle"
 	"github.com/cholnhial/penqalam/internal/mail"
 	"github.com/cholnhial/penqalam/internal/secret"
 	"github.com/cholnhial/penqalam/internal/server"
@@ -94,6 +95,10 @@ func main() {
 	go booksSvc.RunCleanup(ctx, time.Hour)
 	highlightsSvc := highlights.New(database, authSvc)
 	go highlightsSvc.RunCleanup(ctx, time.Hour)
+	// Importing from Kindle, for the readers KINDLE_IMPORT_USERS lists ("*" = everyone).
+	kindleSvc := kindle.New(database, authSvc, booksSvc, os.Getenv("KINDLE_IMPORT_USERS"))
+	go kindleSvc.Run(ctx)
+	log.Printf("kindle import: %s", kindleSvc.Describe())
 
 	// Page decoders that run on the server, with the reader's own key. Readers' keys are sealed
 	// with DATA_DIR/secret.key, created on first start. OPENROUTER_BASE_URL points tests at a fake.
@@ -122,7 +127,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(static, version, authSvc, booksSvc, highlightsSvc, settingsSvc),
+		Handler:           server.New(static, version, authSvc, booksSvc, highlightsSvc, settingsSvc, kindleSvc),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Long enough to upload a page photo and wait for OpenRouter to read it (up to 55 s, inside
 		// nginx's 60 s proxy_read_timeout).

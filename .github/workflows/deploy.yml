@@ -143,6 +143,11 @@ jobs:
           test "$(code -b /tmp/jar $B/api/books/$BOOK)" = 404
           test "$(code $B/api/books)" = 401
 
+          # Kindle import is off unless KINDLE_IMPORT_USERS says who has it.
+          test "$(code -b /tmp/jar $B/api/kindle)" = 200 && grep -q '"enabled":false' /tmp/body
+          test "$(code -b /tmp/jar -H "$J" -X POST $B/api/kindle/code)" = 403 && grep -q kindle_off /tmp/body
+          test "$(code $B/api/kindle/app/me)" = 401
+
           # Reading pages: CI has no community key, so the free reader is off and pages are read
           # on the phone; no key → the server won't decode; a key can't be saved while OpenRouter
           # is unreachable. The key file is the server's alone.
@@ -223,11 +228,13 @@ jobs:
           GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
           # The community reader: Penqalam's shared OpenRouter key, which reads pages first.
           OPENROUTER_COMMUNITY_API_KEY: ${{ secrets.OPENROUTER_COMMUNITY_API_KEY }}
+          # Who may import from Kindle: emails with commas and no spaces, * for everyone, unset for nobody.
+          KINDLE_IMPORT_USERS: ${{ secrets.KINDLE_IMPORT_USERS }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD,GOOGLE_BOOKS_API_KEY,OPENROUTER_COMMUNITY_API_KEY
+          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD,GOOGLE_BOOKS_API_KEY,OPENROUTER_COMMUNITY_API_KEY,KINDLE_IMPORT_USERS
           script: |
             set -euo pipefail
             RELEASE="$DEPLOY_PATH/release"
@@ -244,7 +251,7 @@ jobs:
             # --- Runtime config: localhost only, nginx is the public face ---
             # Secrets go into a root-only file that systemd reads (EnvironmentFile). systemd
             # would reinterpret quotes, backslashes and spaces, so refuse values containing them.
-            for var in MAIL_HOST MAIL_USERNAME MAIL_PASSWORD GOOGLE_BOOKS_API_KEY OPENROUTER_COMMUNITY_API_KEY; do
+            for var in MAIL_HOST MAIL_USERNAME MAIL_PASSWORD GOOGLE_BOOKS_API_KEY OPENROUTER_COMMUNITY_API_KEY KINDLE_IMPORT_USERS; do
               case "${!var}" in
                 '') echo "::warning::$var is empty" ;;
                 *[[:space:]\'\"\\]*) echo "$var contains a space, quote or backslash; systemd can't read it unquoted"; exit 1 ;;
@@ -261,6 +268,7 @@ jobs:
               echo "MAIL_PASSWORD=$MAIL_PASSWORD"
               echo "GOOGLE_BOOKS_API_KEY=$GOOGLE_BOOKS_API_KEY"
               echo "OPENROUTER_COMMUNITY_API_KEY=$OPENROUTER_COMMUNITY_API_KEY"
+              echo "KINDLE_IMPORT_USERS=$KINDLE_IMPORT_USERS"
             } > "$DEPLOY_PATH/.env.new"
             mv -f "$DEPLOY_PATH/.env.new" "$DEPLOY_PATH/.env"
             umask 022

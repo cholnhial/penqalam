@@ -10,11 +10,11 @@ var errNotFound = errors.New("highlights: not found")
 
 type store struct{ db *sql.DB }
 
-const columns = `id, book_id, text, note, page_number, engine, created_at, updated_at`
+const columns = `id, book_id, text, note, page_number, engine, location, created_at, updated_at`
 
 func scan(row interface{ Scan(...any) error }) (*Highlight, error) {
 	var h Highlight
-	err := row.Scan(&h.ID, &h.BookID, &h.Text, &h.Note, &h.PageNumber, &h.Engine, &h.CreatedAt, &h.UpdatedAt)
+	err := row.Scan(&h.ID, &h.BookID, &h.Text, &h.Note, &h.PageNumber, &h.Engine, &h.Location, &h.CreatedAt, &h.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -68,12 +68,23 @@ func (s store) update(ctx context.Context, userID int64, h *Highlight) error {
 }
 
 func (s store) delete(ctx context.Context, userID, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM highlights WHERE id = ? AND user_id = ?`, id, userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// A deleted Kindle highlight is remembered, so the next import doesn't bring it back.
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kindle_removed (user_id, asin, kindle_id)
+		SELECT h.user_id, b.kindle_asin, h.kindle_id FROM highlights h JOIN books b ON b.id = h.book_id
+		WHERE h.id = ? AND h.user_id = ? AND h.kindle_id IS NOT NULL AND b.kindle_asin IS NOT NULL`, id, userID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM highlights WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return errNotFound
 	}
-	return nil
+	return tx.Commit()
 }

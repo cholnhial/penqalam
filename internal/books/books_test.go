@@ -401,3 +401,25 @@ func TestSameTitle(t *testing.T) {
 		}
 	}
 }
+
+// Kindle titles carry their subtitle and series: "Deep Work: Rules for … (A Series Book 1)".
+func TestRefreshLongTitle(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	h.cat.set(func(f *fakeCatalog) { f.search = []catalog.Info{{Title: "Other"}, remains} })
+	r := h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": remains.Title + ": A Long Subtitle (A Series Book 1)"}}, c)
+	id := strconv.Itoa(int(r.body["book"].(map[string]any)["id"].(float64)))
+	r = h.do("POST", "/api/books/"+id+"/refresh", nil, c)
+	if r.code != 200 || r.body["book"].(map[string]any)["title"] != remains.Title {
+		t.Fatalf("%d %v", r.code, r.body)
+	}
+}
+
+func TestSameTitleWithSubtitle(t *testing.T) {
+	if !SameTitle("Deep Work: Rules for Focused Success", "Deep Work") || !SameTitle("Dune", "Dune (Dune Chronicles Book 1)") {
+		t.Error("a subtitle or series on one side should still match")
+	}
+	if SameTitle("Star Wars: Heir to the Empire", "Star Wars: Dark Force Rising") {
+		t.Error("different subtitles are different books")
+	}
+}

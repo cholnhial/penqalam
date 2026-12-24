@@ -285,8 +285,58 @@ func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"book": b})
 }
 
-// handleRefresh looks the book up again: by ISBN when known, otherwise by title (and author),
-// accepting only a result with the same title so a near miss doesn't replace the book.
+// lookup finds a book in the catalogs: by ISBN when known, otherwise by title (and author),
+// accepting only a result with the same title so a near miss doesn't replace the book. A long
+// title ("Deep Work: Rules for … (A Series Book 1)") is tried in full, then by its first part.
+func (s *Service) lookup(ctx context.Context, b *Book) (*catalog.Info, error) {
+	if b.ISBN != "" {
+		return s.cat.ByISBN(ctx, b.ISBN)
+	}
+	titles := []string{b.Title}
+	if short := shortTitle(b.Title); short != b.Title {
+		titles = append(titles, short)
+	}
+	for _, title := range titles {
+		q := title
+		if len(b.Authors) > 0 {
+			q += " " + b.Authors[0]
+		}
+		res, err := s.cat.Search(ctx, q)
+		if errors.Is(err, catalog.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, same := range []func(a, b string) bool{sameTitle, SameTitle} { // the exact title first
+			for i := range res {
+				if same(res[i].Title, b.Title) {
+					return &res[i], nil
+				}
+			}
+		}
+	}
+	return nil, catalog.ErrNotFound
+}
+
+// FillInfo looks up a book whose info is missing and fills it in, as Refresh does.
+func (s *Service) FillInfo(ctx context.Context, userID, id int64) error {
+	b, err := s.store.get(ctx, userID, id)
+	if err != nil {
+		return err
+	}
+	info, err := s.lookup(ctx, b)
+	if err != nil {
+		return err
+	}
+	fresh, msg := cleanInfo(*info)
+	if msg != "" {
+		return errors.New("books: " + msg)
+	}
+	return s.store.fillInfo(ctx, userID, id, fresh, s.now())
+}
+
+// handleRefresh looks the book up again.
 func (s *Service) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	b, ok := s.bookFromPath(w, r)
 	if !ok {
@@ -296,27 +346,7 @@ func (s *Service) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var info *catalog.Info
-	var err error
-	if b.ISBN != "" {
-		info, err = s.cat.ByISBN(ctx, b.ISBN)
-	} else {
-		q := b.Title
-		if len(b.Authors) > 0 {
-			q += " " + b.Authors[0]
-		}
-		var res []catalog.Info
-		res, err = s.cat.Search(ctx, q)
-		if err == nil {
-			err = catalog.ErrNotFound
-			for i := range res {
-				if sameTitle(res[i].Title, b.Title) {
-					info, err = &res[i], nil
-					break
-				}
-			}
-		}
-	}
+	info, err := s.lookup(ctx, b)
 	if err != nil {
 		if errors.Is(err, catalog.ErrNotFound) {
 			httpx.Error(w, http.StatusNotFound, "not_found", "We still couldn't find this book in the book catalogs.")
@@ -424,4 +454,20 @@ func sameTitle(a, b string) bool {
 		return s
 	}
 	return norm(a) != "" && norm(a) == norm(b)
+}
+
+// shortTitle is the part of a title before its subtitle or series.
+func shortTitle(s string) string {
+	if i := strings.IndexAny(s, ":("); i > 0 {
+		if short := strings.TrimSpace(s[:i]); short != "" {
+			return short
+		}
+	}
+	return s
+}
+
+// SameTitle is sameTitle that also lets one of the two carry a subtitle or series the other
+// lacks. Two different subtitles don't match.
+func SameTitle(a, b string) bool {
+	return sameTitle(a, b) || sameTitle(shortTitle(a), b) || sameTitle(a, shortTitle(b))
 }

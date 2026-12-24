@@ -3,6 +3,7 @@
 package highlights
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -32,6 +33,7 @@ type Highlight struct {
 	Note       string `json:"note"`
 	PageNumber string `json:"pageNumber"`
 	Engine     string `json:"engine"`
+	Location   int64  `json:"location"` // Kindle's place in the book; 0 when there is none
 	CreatedAt  int64  `json:"createdAt"`
 	UpdatedAt  int64  `json:"updatedAt"`
 }
@@ -280,7 +282,7 @@ func pageKey(p string) (int, int, string) {
 	return 2, 0, strings.ToLower(p)
 }
 
-// SortByPage orders highlights by page, then by when they were made.
+// SortByPage orders highlights by page, then by Kindle location, then by when they were made.
 func SortByPage(list []Highlight) {
 	slices.SortStableFunc(list, func(a, b Highlight) int {
 		ga, na, ta := pageKey(a.PageNumber)
@@ -292,6 +294,8 @@ func SortByPage(list []Highlight) {
 			return na - nb
 		case ta != tb:
 			return strings.Compare(ta, tb)
+		case a.Location != b.Location && a.Location > 0 && b.Location > 0:
+			return cmp.Compare(a.Location, b.Location)
 		case a.CreatedAt != b.CreatedAt:
 			return int(a.CreatedAt - b.CreatedAt)
 		default:
