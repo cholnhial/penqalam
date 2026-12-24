@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+    # The Android app has its own workflow; changing only it doesn't redeploy the site.
+    paths-ignore:
+      - 'android/**'
+      - '.github/workflows/android.yml'
   workflow_dispatch:
 
 # Never run two deploys at once; a newer push waits for the current one.

@@ -26,6 +26,7 @@
   import { deleteAccount, session, signOut } from '$lib/session.svelte'
   import { setTheme, theme, type ThemeChoice } from '$lib/theme.svelte'
   import { Button } from '$lib/components/ui/button'
+  import KindleSection from '$lib/components/KindleSection.svelte'
 
   const themes: { value: ThemeChoice; label: string; icon: typeof Sun }[] = [
     { value: 'system', label: 'System', icon: Laptop },
@@ -293,6 +294,8 @@
     </p>
   {/if}
 </section>
+
+<KindleSection settled={!!decoding || !!loadError} />
 
 <section class="mt-10" aria-labelledby="export">
   <h2 id="export" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">Your highlights</h2>

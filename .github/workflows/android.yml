@@ -1,0 +1,52 @@
+name: Release the Kindle app
+
+# Push a tag that matches android/version, such as android-v1.0.
+on:
+  push:
+    tags:
+      - 'android-v*'
+
+permissions:
+  contents: write # to create the release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check the tag matches android/version
+        run: |
+          read -r _ name < android/version
+          test "$GITHUB_REF_NAME" = "android-v$name"
+
+      - name: Install the Android build tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null || test -d "$ANDROID_HOME/build-tools/35.0.0"
+
+      - name: Build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: penqalam-kindle
+        run: |
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASS"
+          export KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          android/build.sh
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs android/out/penqalam-kindle.apk
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd android/out
+          sha256sum penqalam-kindle.apk > penqalam-kindle.apk.sha256
+          gh release create "$GITHUB_REF_NAME" penqalam-kindle.apk penqalam-kindle.apk.sha256 \
+            --title "Penqalam Kindle ${GITHUB_REF_NAME#android-v}" \
+            --notes "The Android app that brings your Kindle books, highlights and notes into Penqalam. Start from Settings in Penqalam. Android warns before installing because the app isn't from the Play Store."

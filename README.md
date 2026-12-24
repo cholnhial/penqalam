@@ -190,6 +190,14 @@ the certificate on the first deploy after its DNS record exists.
 
 Rollback: the previous binary is kept as `/opt/penqalam/penqalam.prev`.
 
+### The Kindle app
+Changes only in `android/` don't redeploy the site. To release the app, raise `android/version`,
+commit, and push a matching tag, such as `android-v1.1`: `.github/workflows/android.yml` builds
+and signs the APK and attaches it to a GitHub release, where Settings links to it. It needs the
+repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. **Keep a backup of
+that key:** without it, readers can't update and must reinstall. The app only talks to
+penqalam.com; for your own server, change the address in `android/build.sh`.
+
 ## Licence
 Penqalam is free software under the [GNU Affero General Public License v3.0](LICENSE). If you
 run a modified version for others over a network, you must offer them its source.

@@ -126,7 +126,7 @@ export const units: Unit[] = [
     kind: 'legal',
     title: 'How your data is used',
     icon: 'shield',
-    updated: 'Last updated 18 December 2026',
+    updated: 'Last updated 24 December 2026',
     columns: [
       [
         {
@@ -148,7 +148,7 @@ export const units: Unit[] = [
           heading: 'Who else is involved',
           text: [
             'Unless you choose your phone, each page you photograph goes through penqalam.com to OpenRouter and the model’s provider to be read, on our free credit or your own key. Only providers that don’t keep or train on pages are used, and we don’t store or log the page.',
-            'Book searches go to Open Library and Google Books through our server, with only the title or ISBN. Mailjet sends our emails. The server is hosted by Linode (Akamai).',
+            'Book searches go to Open Library and Google Books through our server, with only the title or ISBN. Mailjet sends our emails. Linode (Akamai) hosts the server. For Kindle imports you sign in to Amazon on your phone; we never get your password or session.',
           ],
         },
         {
