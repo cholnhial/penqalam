@@ -172,3 +172,14 @@ func TestAPIsAreMounted(t *testing.T) {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
 }
+
+// Published Kindle apps open /books, which was never a page.
+func TestBooksIsTheLibrary(t *testing.T) {
+	h := New(fstest.MapFS{"spa.html": {Data: []byte("the app")}}, "test")
+	if r := get(t, h, "/books"); r.Code != http.StatusFound || r.Header().Get("Location") != "/library" {
+		t.Errorf("/books: %d to %q", r.Code, r.Header().Get("Location"))
+	}
+	if r := get(t, h, "/books/12"); r.Code != http.StatusOK || r.Body.String() != "the app" {
+		t.Errorf("/books/12: %d %q", r.Code, r.Body.String())
+	}
+}

@@ -320,7 +320,7 @@ public final class Main extends Activity implements Notebook.Listener {
     }
 
     private void openPenqalam() {
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Config.SERVER + "/books"))); }
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Config.SERVER + "/library"))); }
         catch (android.content.ActivityNotFoundException e) { problem("No browser found", "Open penqalam.com in a browser on this phone.", null); }
     }
 

@@ -66,6 +66,8 @@ func New(static fs.FS, version string, apis ...API) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
+	// Where the Kindle app up to 1.1 sends readers back to.
+	mux.Handle("GET /books", http.RedirectHandler("/library", http.StatusFound))
 	mux.Handle("/", spa(static, sessions))
 
 	return securityHeaders(mux)
