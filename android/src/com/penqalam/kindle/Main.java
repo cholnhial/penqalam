@@ -267,10 +267,11 @@ public final class Main extends Activity implements Notebook.Listener {
 
     private void finished(Sync.Result r) {
         resume = m -> m.finished(r);
-        boolean none = r.newBooks == 0 && r.added == 0 && r.updated == 0;
+        boolean none = r.newBooks == 0 && r.added == 0 && r.updated == 0 && r.covers == 0;
         String what = r.newBooks > 0 ? "Added " + many(r.newBooks, "book") + " and " + many(r.added, "highlight") + "."
             : r.added > 0 ? "Added " + many(r.added, "highlight") + "." : none ? "There was nothing new on your Kindle." : "";
         if (r.updated > 0) what = (what + " Updated " + many(r.updated, "highlight") + " you changed on Kindle.").trim();
+        if (r.covers > 0 && r.newBooks == 0) what = (what + " Updated " + many(r.covers, "cover") + ".").trim();
         if (r.failed > 0) what += "\n\n" + many(r.failed, "book") + " couldn't be read this time. Import again to retry.";
         screen(none && r.failed == 0 ? "You're up to date" : "Import finished", what);
         primary("Open Penqalam", this::openPenqalam);

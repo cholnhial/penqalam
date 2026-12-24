@@ -8,12 +8,13 @@ A small Android app that brings a reader's Kindle books, highlights and notes in
 | `Notebook.java` | Amazon's Kindle notebook in a WebView; signing out |
 | `assets/reader.js` | Reads the notebook page. Ships in the APK, never downloaded |
 | `Sync.java` | One import: list, plan, read and send each book |
+| `Covers.java` | Downloads a book's cover from Amazon's image hosts, on the phone, and shrinks it |
 | `Api.java` | Penqalam's `/api/kindle/app/…` |
 | `Sites.java` | Amazon's sites, and the only pages the app may open |
 
 ## Rules it keeps
 - The reader signs in on Amazon's page. The app never looks at what is typed, and Penqalam never receives the password or the Amazon session.
-- Amazon's pages get no way to call into the app, and only `https` Amazon pages open.
+- Amazon's pages get no way to call into the app, and only `https` Amazon pages open. Covers come only from Amazon's image hosts, without cookies.
 - The app isn't disguised as another browser. If Amazon shows its refusal notice, it stops at once.
 - Its token can only import Kindle notes. Disconnect Kindle signs out of Amazon and erases everything the app kept.
 

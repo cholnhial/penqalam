@@ -9,6 +9,8 @@ package main
 
 import (
 	"fmt"
+	img "image"
+	"image/jpeg"
 	"log"
 	"net/http"
 	"os"
@@ -70,6 +72,7 @@ func main() {
 		page(w, "Signed out")
 	})
 	m.HandleFunc("GET /notebook", notebook)
+	m.HandleFunc("GET /images/{name}", image)
 	log.Fatal(http.ListenAndServe("127.0.0.1:"+os.Args[1], http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.Println(r.Method, r.URL)
 		m.ServeHTTP(w, r)
@@ -120,9 +123,48 @@ func list(w http.ResponseWriter, from, to int, next string, extra int) {
 		if n == 2 && extra > 0 {
 			date = time.Now().Format("Monday January 2, 2006")
 		}
-		fmt.Fprintf(w, `<div id="B0FAKE%d" class="a-row kp-notebook-library-each-book"><h2 class="a-size-base kp-notebook-searchable">Made-up Book %d: A Subtitle</h2><p class="kp-notebook-searchable">By: Writer Number%d</p><input type="hidden" id="kp-notebook-annotated-date-B0FAKE%d" value="%s"></div>`, n, n, n, n, date)
+		fmt.Fprintf(w, `<div id="B0FAKE%d" class="a-row kp-notebook-library-each-book"><h2 class="a-size-base kp-notebook-searchable">Made-up Book %d: A Subtitle</h2><p class="kp-notebook-searchable">By: Writer Number%d</p>%s<input type="hidden" id="kp-notebook-annotated-date-B0FAKE%d" value="%s"></div>`, n, n, n, cover(n), n, date)
 	}
 	fmt.Fprintf(w, `<input type="hidden" class="kp-notebook-library-next-page-start" value="%s">`, next)
+}
+
+// cover is a book's cover on the page. Book 4 has none, book 6's is Amazon's single pixel, book 7's
+// is on a site the app mustn't ask, book 8's is missing, and book 9's comes in one size only.
+func cover(n int) string {
+	src := fmt.Sprintf("/images/%d._SY160.jpg", n)
+	switch n {
+	case 4:
+		return ""
+	case 7:
+		src = "http://127.0.0.1:" + os.Args[1] + "/images/forbidden.jpg"
+	}
+	return `<img class="kp-notebook-cover-image" src="` + src + `">`
+}
+
+func image(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Cookie") != "" && r.Header.Get("Sec-Fetch-Dest") == "" && !strings.Contains(r.UserAgent(), "Mozilla") {
+		log.Println("PROBLEM: the app sent cookies for a cover")
+	}
+	id, size, _ := strings.Cut(r.PathValue("name"), ".")
+	n, _ := strconv.Atoi(id)
+	wide, high := 107, 160
+	switch {
+	case n == 6:
+		wide, high = 1, 1
+	case n == 8, n == 9 && !strings.HasPrefix(size, "_SY160."):
+		http.NotFound(w, r)
+		return
+	case !strings.HasPrefix(size, "_SY160."):
+		wide, high = 640, 960
+	}
+	m := img.NewRGBA(img.Rect(0, 0, wide, high))
+	for i := range m.Pix {
+		m.Pix[i] = byte(255 - n*9*(i%4)) // each book its own colour
+		if i%4 == 3 {
+			m.Pix[i] = 255
+		}
+	}
+	_ = jpeg.Encode(w, m, nil)
 }
 
 // highlights writes one page of a book. Book 3 has three pages, book 4 is empty, book 5 fails the

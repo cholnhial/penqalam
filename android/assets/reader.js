@@ -7,6 +7,11 @@ window.__pq = (() => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const value = (d, sel) => d.querySelector(sel)?.value || ''
   const text = (d, sel) => d.querySelector(sel)?.textContent.trim() || ''
+  /** The address of a book's cover. Pages fetched here have no address of their own to resolve against. */
+  const picture = (b) => {
+    const src = (b.querySelector('.kp-notebook-cover-image') || b.querySelector('img'))?.getAttribute('src')
+    try { return src ? new URL(src, location.href).href : '' } catch { return '' }
+  }
   let answer = null, turn = 0
 
   async function page(query) {
@@ -36,6 +41,7 @@ window.__pq = (() => {
             title: text(b, 'h2.kp-notebook-searchable'),
             author: by.includes(':') ? by.slice(by.indexOf(':') + 1).trim() : by,
             annotated: value(b, '[id^="kp-notebook-annotated-date"]'),
+            cover: picture(b),
           })
         }
       }
