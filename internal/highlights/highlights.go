@@ -294,7 +294,7 @@ func SortByPage(list []Highlight) {
 			return na - nb
 		case ta != tb:
 			return strings.Compare(ta, tb)
-		case a.Location != b.Location && a.Location > 0 && b.Location > 0:
+		case a.Location != b.Location: // those without one (0) first, or the order would contradict itself
 			return cmp.Compare(a.Location, b.Location)
 		case a.CreatedAt != b.CreatedAt:
 			return int(a.CreatedAt - b.CreatedAt)

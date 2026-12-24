@@ -7,10 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
-	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/cholnhial/penqalam/internal/books"
 )
@@ -53,7 +50,8 @@ func (s store) deleteExpiredCodes(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// link uses up a code and gives its reader's phone a new token, replacing any earlier one.
+// link uses up a code to give its reader's phone a token, replacing any earlier one. Asking again
+// with the same token answers the same, in case the phone never got the first answer.
 func (s store) link(ctx context.Context, code, token []byte, now time.Time) (u reader, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -62,7 +60,8 @@ func (s store) link(ctx context.Context, code, token []byte, now time.Time) (u r
 	defer tx.Rollback()
 	err = tx.QueryRowContext(ctx, `DELETE FROM kindle_codes WHERE hash = ? AND expires_at > ? RETURNING user_id`, code, now.Unix()).Scan(&u.id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return u, errNotFound
+		tx.Rollback()
+		return s.readerByToken(ctx, token)
 	}
 	if err != nil {
 		return u, err
@@ -212,8 +211,9 @@ func (s store) importBook(ctx context.Context, userID int64, in inBook, now time
 	return res, tx.Commit()
 }
 
-// findOrAddBook finds the Kindle book, or joins it to a book the reader already has (the same
-// title, and an author in common when both are known), or adds it.
+// findOrAddBook finds the Kindle book, or joins it to a book the reader already has, or adds it.
+// The same title joins, unless the authors differ. A title that only lacks the other's subtitle
+// joins when the author is known to match and no second book could be meant.
 func findOrAddBook(ctx context.Context, tx *sql.Tx, userID int64, in inBook, now time.Time) (id int64, isNew bool, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT id FROM books WHERE user_id = ? AND kindle_asin = ?`, userID, in.ASIN).Scan(&id)
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
@@ -223,19 +223,31 @@ func findOrAddBook(ctx context.Context, tx *sql.Tx, userID int64, in inBook, now
 	if err != nil {
 		return 0, false, err
 	}
+	var partly []int64
 	for rows.Next() {
 		var bid int64
-		var title, authors string
-		if err := rows.Scan(&bid, &title, &authors); err != nil {
+		var title, list string
+		if err := rows.Scan(&bid, &title, &list); err != nil {
 			rows.Close()
 			return 0, false, err
 		}
-		if id == 0 && books.SameTitle(title, in.Title) && sameAuthor(authors, in.Author) {
-			id = bid
+		var authors []string
+		_ = json.Unmarshal([]byte(list), &authors)
+		switch {
+		case !books.SameTitle(title, in.Title) || !books.SameAuthor(authors, in.Author):
+		case books.ExactTitle(title, in.Title):
+			if id == 0 {
+				id = bid
+			}
+		case len(authors) > 0 && in.Author != "":
+			partly = append(partly, bid)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return 0, false, err
+	}
+	if id == 0 && len(partly) == 1 {
+		id = partly[0]
 	}
 	if id != 0 {
 		_, err := tx.ExecContext(ctx, `UPDATE books SET kindle_asin = ?, updated_at = ? WHERE id = ?`, in.ASIN, now.Unix(), id)
@@ -254,27 +266,6 @@ func findOrAddBook(ctx context.Context, tx *sql.Tx, userID int64, in inBook, now
 	}
 	id, err = res.LastInsertId()
 	return id, true, err
-}
-
-// sameAuthor: the surname of an author of the stored book is among the Kindle book's authors
-// ("Cal Newport" and "Newport, Cal"), or one of the two isn't known.
-func sameAuthor(stored, kindle string) bool {
-	var list []string
-	_ = json.Unmarshal([]byte(stored), &list)
-	words := func(s string) []string {
-		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) })
-	}
-	names := words(kindle)
-	known := false
-	for _, author := range list {
-		if w := words(author); len(w) > 0 {
-			known = true
-			if slices.Contains(names, w[len(w)-1]) {
-				return true
-			}
-		}
-	}
-	return !known || len(names) == 0
 }
 
 // nextToFill is an imported book whose details are still missing and that wasn't tried yet.

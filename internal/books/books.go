@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -310,9 +311,16 @@ func (s *Service) lookup(ctx context.Context, b *Book) (*catalog.Info, error) {
 		}
 		for _, same := range []func(a, b string) bool{sameTitle, SameTitle} { // the exact title first
 			for i := range res {
-				if same(res[i].Title, b.Title) {
-					return &res[i], nil
+				if !same(res[i].Title, b.Title) {
+					continue
 				}
+				if !sameTitle(res[i].Title, b.Title) {
+					if !SameAuthor(res[i].Authors, strings.Join(b.Authors, ", ")) || otherSubtitle(b.Title, res[i].Subtitle) {
+						continue
+					}
+					res[i].Title = b.Title // found by part of its title: it keeps its own
+				}
+				return &res[i], nil
 			}
 		}
 	}
@@ -328,6 +336,9 @@ func (s *Service) FillInfo(ctx context.Context, userID, id int64) error {
 	info, err := s.lookup(ctx, b)
 	if err != nil {
 		return err
+	}
+	if !SameAuthor(info.Authors, strings.Join(b.Authors, ", ")) {
+		return catalog.ErrNotFound // nobody is there to notice another author's book of the same name
 	}
 	fresh, msg := cleanInfo(*info)
 	if msg != "" {
@@ -464,6 +475,45 @@ func shortTitle(s string) string {
 		}
 	}
 	return s
+}
+
+// otherSubtitle: the title has a subtitle, and the catalog's book has a different one. Either may
+// be the longer one.
+func otherSubtitle(title, subtitle string) bool {
+	_, ours, _ := strings.Cut(title, ":")
+	a, b := letters(ours), letters(subtitle)
+	return a != "" && b != "" && !strings.HasPrefix(a, b) && !strings.HasPrefix(b, a)
+}
+
+func letters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
+}
+
+// ExactTitle ignores only case, punctuation and a leading article.
+func ExactTitle(a, b string) bool { return sameTitle(a, b) }
+
+// SameAuthor: the surname of one of the authors is among the names in the other list ("Cal
+// Newport" and "Newport, Cal"), or one of the two isn't known.
+func SameAuthor(authors []string, names string) bool {
+	words := func(s string) []string {
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) })
+	}
+	other := words(names)
+	known := false
+	for _, author := range authors {
+		if w := words(author); len(w) > 0 {
+			known = true
+			if slices.Contains(other, w[len(w)-1]) {
+				return true
+			}
+		}
+	}
+	return !known || len(other) == 0
 }
 
 // SameTitle is sameTitle that also lets one of the two carry a subtitle or series the other

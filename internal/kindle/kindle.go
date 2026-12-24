@@ -45,11 +45,12 @@ type Service struct {
 	now       func() time.Time
 	wake      chan struct{}
 	fillEvery time.Duration
+	fillPause time.Duration // after the catalogs were unavailable
 }
 
 func New(db *sql.DB, authSvc *auth.Service, fill Filler, users string) *Service {
 	return &Service{store: store{db: db}, auth: authSvc, fill: fill, users: users, limits: httpx.NewLimiter(),
-		now: time.Now, wake: make(chan struct{}, 1), fillEvery: 3 * time.Second}
+		now: time.Now, wake: make(chan struct{}, 1), fillEvery: 3 * time.Second, fillPause: 5 * time.Minute}
 }
 
 // Describe says who may import, for the startup log. It names nobody.
@@ -90,7 +91,8 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/kindle/app/plan", app(s.handlePlan))
 	mux.HandleFunc("POST /api/kindle/app/books", app(s.handleBook))
 	mux.HandleFunc("POST /api/kindle/app/done", app(s.handleDone))
-	mux.HandleFunc("DELETE /api/kindle/app/link", app(s.handleAppUnlink))
+	// Unlinking works for an app that is too old or an account that lost access, too.
+	mux.HandleFunc("DELETE /api/kindle/app/link", httpx.Guard(s.auth.Origin(), s.withToken(s.handleAppUnlink)))
 }
 
 // current refuses apps too old for this server.
@@ -108,11 +110,24 @@ func off(w http.ResponseWriter) {
 	httpx.Error(w, http.StatusForbidden, "kindle_off", "Kindle import isn't available for this account yet.")
 }
 
+// requireApp lets a linked, current app of a reader who may import through.
 func (s *Service) requireApp(next func(http.ResponseWriter, *http.Request, reader)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !current(w, r) {
+	allowed := s.withToken(func(w http.ResponseWriter, r *http.Request, u reader) {
+		if !s.enabled(u.email) {
+			off(w)
 			return
 		}
+		next(w, r, u)
+	})
+	return func(w http.ResponseWriter, r *http.Request) {
+		if current(w, r) {
+			allowed(w, r)
+		}
+	}
+}
+
+func (s *Service) withToken(next func(http.ResponseWriter, *http.Request, reader)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		var u reader
 		err := errNotFound
@@ -125,10 +140,6 @@ func (s *Service) requireApp(next func(http.ResponseWriter, *http.Request, reade
 		}
 		if err != nil {
 			httpx.Internal(w, "kindle: token", err)
-			return
-		}
-		if !s.enabled(u.email) {
-			off(w)
 			return
 		}
 		// 5 requests a second on average: a bulk import sends a few per book.
@@ -146,6 +157,7 @@ func (s *Service) Run(ctx context.Context) {
 	tidy := time.NewTicker(time.Hour)
 	defer tidy.Stop()
 	tried := map[int64]bool{}
+	var later []int64 // the catalogs were unavailable: tried again once the others have had a turn
 	for {
 		wait := time.Duration(-1)
 		u, id, err := s.store.nextToFill(ctx, tried, s.now().Add(-7*24*time.Hour))
@@ -156,10 +168,15 @@ func (s *Service) Run(ctx context.Context) {
 			err = s.fill.FillInfo(c, u, id)
 			cancel()
 			if errors.Is(err, catalog.ErrUnavailable) {
-				wait = 5 * time.Minute // the catalogs are down: try this book again later
-			} else {
-				tried[id] = true // found, or not in the catalogs: Refresh book info is still there
+				wait = s.fillPause
+				later = append(later, id)
 			}
+			tried[id] = true // found, or not in the catalogs: Refresh book info is still there
+		case errors.Is(err, errNotFound) && len(later) > 0:
+			for _, id := range later {
+				delete(tried, id)
+			}
+			later, wait = nil, 0
 		case !errors.Is(err, errNotFound) && ctx.Err() == nil:
 			log.Printf("kindle: next book to look up: %v", err)
 			wait = time.Minute

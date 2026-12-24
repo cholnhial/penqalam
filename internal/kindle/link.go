@@ -47,7 +47,7 @@ func (s *Service) handleCode(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]string{"code": code})
 }
 
-// handleLink swaps a code for the app's token. It also answers whose account it is: the app shows
+// handleLink links the app's token to the code's account. It answers whose account it is: the app shows
 // that and asks before importing, so a link from someone else can't quietly take a reader's notes.
 func (s *Service) handleLink(w http.ResponseWriter, r *http.Request) {
 	if !current(w, r) {
@@ -58,13 +58,17 @@ func (s *Service) handleLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Code string `json:"code"`
+		Code  string `json:"code"`
+		Token string `json:"token"` // made by the app, so asking again is safe
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	token := rand.Text() + rand.Text()
-	u, err := s.store.link(r.Context(), hash(in.Code), hash(token), s.now())
+	if len(in.Token) < 40 || len(in.Token) > 200 {
+		httpx.Error(w, http.StatusBadRequest, "invalid", "The app sent something unexpected. Update it and try again.")
+		return
+	}
+	u, err := s.store.link(r.Context(), hash(in.Code), hash(in.Token), s.now())
 	if errors.Is(err, errNotFound) {
 		httpx.Error(w, http.StatusBadRequest, "bad_code", "That link has expired. Open the app again from Penqalam's Settings.")
 		return
@@ -77,7 +81,7 @@ func (s *Service) handleLink(w http.ResponseWriter, r *http.Request) {
 		off(w)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]string{"token": token, "email": u.email})
+	httpx.JSON(w, http.StatusOK, map[string]string{"email": u.email})
 }
 
 func (s *Service) handleMe(w http.ResponseWriter, _ *http.Request, u reader) {

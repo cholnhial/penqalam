@@ -1,7 +1,7 @@
 // A made-up Amazon Kindle notebook, for trying the Android app without a real account. It copies
 // the structure of Amazon's pages, with invented books. See android/README.md.
 //
-//	GET /control?mode=ok|refuse|refusebooks|unknown|empty|down   what the site does next
+//	GET /control?mode=ok|refuse|refusebooks|badpage|unknown|empty|down   what the site does next
 //	GET /control?expire=1       end the session
 //	GET /control?new=1          a new highlight in book 2, made today
 //	GET /control?slow=200       milliseconds each book page takes
@@ -93,7 +93,10 @@ func notebook(w http.ResponseWriter, r *http.Request) {
 	case mode == "empty":
 		page(w, `<div id="kp-notebook-library"></div>`)
 	case mode == "refusebooks" && q.Has("asin"):
+		w.WriteHeader(http.StatusForbidden)
 		page(w, "Continued access by an unauthorized AI agent violates Amazon's Conditions of Use")
+	case mode == "badpage" && q.Get("token") == "1": // the second page of book 3
+		page(w, "<h1>Type the characters you see</h1>")
 	case q.Has("asin"):
 		time.Sleep(slow)
 		if mode == "down" {

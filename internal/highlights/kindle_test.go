@@ -85,3 +85,12 @@ func TestDeletedKindleItemsAreRemembered(t *testing.T) {
 		t.Error("left behind after the account")
 	}
 }
+
+// A photographed highlight without a page, made between two Kindle ones, doesn't upset their order.
+func TestSortMixedWithoutPages(t *testing.T) {
+	list := []Highlight{{ID: 1, Location: 500, CreatedAt: 1}, {ID: 2, CreatedAt: 2}, {ID: 3, Location: 100, CreatedAt: 3}}
+	SortByPage(list)
+	if list[0].ID != 2 || list[1].ID != 3 || list[2].ID != 1 {
+		t.Errorf("%+v", list)
+	}
+}

@@ -139,13 +139,18 @@ final class Notebook {
             web.loadUrl("about:blank");
             web.clearCache(true);
             web.clearHistory();
-            WebStorage.getInstance().deleteAllData();
-            CookieManager.getInstance().removeAllCookies(x -> { CookieManager.getInstance().flush(); done.accept(ok); });
+            wipe(() -> done.accept(ok));
         };
         signedOut = () -> end.accept(true);
         signOutStep = 0;
         web.loadUrl(Sites.signOut(site));
         web.postDelayed(() -> end.accept(false), 25_000);
+    }
+
+    /** Deletes Amazon's cookies and storage from this app. */
+    static void wipe(Runnable done) {
+        WebStorage.getInstance().deleteAllData();
+        CookieManager.getInstance().removeAllCookies(x -> { CookieManager.getInstance().flush(); done.run(); });
     }
 
     private void signOutFinished(String url) {

@@ -100,6 +100,11 @@
         {device === 'apple' ? 'Importing needs an Android phone for now.' : 'To import, open Penqalam on your Android phone and come to Settings.'}
       </p>
     {/if}
+    {#if device === 'android' && !needsApp}
+      <p class="mt-3 text-sm text-muted-foreground">
+        New phone, or the app asks for an update? <a class="font-medium text-foreground underline underline-offset-4" href={appDownload}>Get the app</a>.
+      </p>
+    {/if}
     {#if status.linked}
       <Button variant="ghost" class="mt-2 h-11 px-4 text-base text-muted-foreground" disabled={!!busy} onclick={unlink}>
         {busy === 'unlink' ? 'Unlinking…' : 'Unlink the app'}

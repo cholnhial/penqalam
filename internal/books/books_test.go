@@ -410,8 +410,40 @@ func TestRefreshLongTitle(t *testing.T) {
 	r := h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": remains.Title + ": A Long Subtitle (A Series Book 1)"}}, c)
 	id := strconv.Itoa(int(r.body["book"].(map[string]any)["id"].(float64)))
 	r = h.do("POST", "/api/books/"+id+"/refresh", nil, c)
-	if r.code != 200 || r.body["book"].(map[string]any)["title"] != remains.Title {
-		t.Fatalf("%d %v", r.code, r.body)
+	b := r.body["book"].(map[string]any)
+	if r.code != 200 || b["infoMissing"] == true || b["title"] != remains.Title+": A Long Subtitle (A Series Book 1)" {
+		t.Fatalf("found by its short title, it keeps its own: %d %v", r.code, r.body)
+	}
+}
+
+// Half a title isn't enough for another author's book, or for one with another subtitle.
+func TestRefreshDoesNotSwapBooks(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	for _, found := range []catalog.Info{
+		{Title: "Sapiens", Authors: []string{"Someone Else"}},
+		{Title: "Sapiens", Subtitle: "A Brief History of Humankind", Authors: []string{"Yuval Noah Harari"}},
+	} {
+		h.cat.set(func(f *fakeCatalog) { f.search = []catalog.Info{found} })
+		r := h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": "Sapiens: A Graphic History", "author": "Yuval Noah Harari"}}, c)
+		id := strconv.Itoa(int(r.body["book"].(map[string]any)["id"].(float64)))
+		expect(t, h.do("POST", "/api/books/"+id+"/refresh", nil, c), 404, "not_found")
+	}
+}
+
+func TestSameAuthor(t *testing.T) {
+	for _, c := range []struct {
+		authors []string
+		kindle  string
+		want    bool
+	}{
+		{[]string{"Cal Newport"}, "Cal Newport", true}, {[]string{"Cal Newport"}, "Newport, Cal", true},
+		{[]string{"Neil Gaiman", "Terry Pratchett"}, "Terry Pratchett and Neil Gaiman", true},
+		{[]string{"John Smith"}, "John Doe", false}, {nil, "John Doe", true}, {[]string{"John Smith"}, "", true},
+	} {
+		if got := SameAuthor(c.authors, c.kindle); got != c.want {
+			t.Errorf("%v and %q: %v", c.authors, c.kindle, got)
+		}
 	}
 }
 

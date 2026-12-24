@@ -3,6 +3,7 @@ package kindle
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/cholnhial/penqalam/internal/auth"
 	"github.com/cholnhial/penqalam/internal/books"
+	"github.com/cholnhial/penqalam/internal/catalog"
 	"github.com/cholnhial/penqalam/internal/db"
 	"github.com/cholnhial/penqalam/internal/highlights"
 	"github.com/cholnhial/penqalam/internal/mail"
@@ -34,14 +36,18 @@ func (m *mailbox) Send(_ context.Context, _, _ string, data any) error {
 }
 
 type filler struct {
-	mu  sync.Mutex
-	ids []int64
+	mu   sync.Mutex
+	ids  []int64
+	down int64 // the catalogs are unavailable for this book
 }
 
 func (f *filler) FillInfo(_ context.Context, _, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ids = append(f.ids, id)
+	if id == f.down {
+		return catalog.ErrUnavailable
+	}
 	return nil
 }
 
@@ -132,7 +138,9 @@ func (h *harness) signIn(email string) *http.Cookie {
 func (h *harness) link(c *http.Cookie) string {
 	h.t.Helper()
 	code := h.want(h.do("POST", "/api/kindle/code", nil, c), 200, "").body["code"]
-	return h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": code}, nil), 200, "").body["token"].(string)
+	token := rand.Text() + rand.Text() // the app makes its own
+	h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": code, "token": token}, nil), 200, "")
+	return token
 }
 
 type hl = map[string]any
@@ -185,17 +193,23 @@ func TestLinking(t *testing.T) {
 	h := newHarness(t, "*")
 	c := h.signIn("a@example.com")
 	code := h.do("POST", "/api/kindle/code", nil, c).body["code"]
-	r := h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": code}, nil), 200, "")
+	token := strings.Repeat("first", 10)
+	h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": code, "token": "short"}, nil), 400, "invalid")
+	r := h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": code, "token": token}, nil), 200, "")
 	if r.body["email"] != "a@example.com" {
 		t.Errorf("the app must be able to show whose account this is: %v", r.body)
 	}
-	token := r.body["token"].(string)
-	h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": code}, nil), 400, "bad_code") // once only
+	other := strings.Repeat("other", 10)
+	h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": code, "token": other}, nil), 400, "bad_code") // once only
+	// The same phone asking again (the first answer got lost) gets the same answer.
+	if r := h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": code, "token": token}, nil), 200, ""); r.body["email"] != "a@example.com" {
+		t.Errorf("%v", r.body)
+	}
 	h.want(h.do("GET", "/api/kindle/app/me", nil, token), 200, "")
 
 	old := h.do("POST", "/api/kindle/code", nil, c).body["code"]
 	h.now = h.now.Add(5*time.Minute + time.Second)
-	h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": old}, nil), 400, "bad_code")
+	h.want(h.do("POST", "/api/kindle/app/link", map[string]any{"code": old, "token": other}, nil), 400, "bad_code")
 
 	// The token imports and nothing else; the session cookie isn't a token.
 	for _, p := range []string{"/api/books", "/api/export", "/api/auth/me", "/api/kindle"} {
@@ -229,6 +243,8 @@ func TestTurnedOffAfterLinking(t *testing.T) {
 	token := h.link(h.signIn("a@example.com"))
 	h.svc.users = ""
 	h.want(h.do("POST", send, book("B01", "Deep Work"), token), 403, "kindle_off")
+	h.want(h.do("DELETE", "/api/kindle/app/link", nil, token), 204, "") // leaving always works
+	h.want(h.do("GET", "/api/kindle/app/me", nil, token), 401, "not_linked")
 }
 
 func TestOldAppMustUpdate(t *testing.T) {
@@ -241,6 +257,13 @@ func TestOldAppMustUpdate(t *testing.T) {
 	h.h.ServeHTTP(rec, req)
 	if rec.Code != 426 || !strings.Contains(rec.Body.String(), "update_required") {
 		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	req = httptest.NewRequest("DELETE", "/api/kindle/app/link", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Kindle-App", "0")
+	rec = httptest.NewRecorder()
+	if h.h.ServeHTTP(rec, req); rec.Code != 204 {
+		t.Errorf("an old app must still be able to unlink: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -420,6 +443,58 @@ func TestValidationAndSize(t *testing.T) {
 	h.counts(h.do("POST", send, book("B09", "Long", hl{"id": "k", "text": long}), token), "added 0 updated 0 kept 1 removed 0 skipped 0")
 }
 
+// Books that share a first part and an author mustn't get each other's highlights.
+func TestSimilarTitlesKeptApart(t *testing.T) {
+	h := newHarness(t, "*")
+	c := h.signIn("a@example.com")
+	token := h.link(c)
+	add := func(title, author string) {
+		h.want(h.do("POST", "/api/books", map[string]any{"manual": map[string]string{"title": title, "author": author}}, c), 201, "")
+	}
+	ids := func(asin string) (title string) {
+		h.db.QueryRow(`SELECT title FROM books WHERE kindle_asin = ?`, asin).Scan(&title)
+		return title
+	}
+	add("Sapiens", "Cal Newport")
+	add("Sapiens: A Graphic History", "Cal Newport")
+	h.do("POST", send, book("B01", "Sapiens: A Graphic History", h1("Words", "")), token)
+	h.do("POST", send, book("B02", "Sapiens", h1("Words", "")), token)
+	if ids("B01") != "Sapiens: A Graphic History" || ids("B02") != "Sapiens" {
+		t.Errorf("mixed up: %q, %q", ids("B01"), ids("B02"))
+	}
+	// Two books could be meant: neither is guessed.
+	add("Saga: Volume One", "Cal Newport")
+	add("Saga: Volume Two", "Cal Newport")
+	if r := h.do("POST", send, book("B03", "Saga", h1("Words", "")), token); r.body["newBook"] != true {
+		t.Errorf("guessed between two books: %v", r.body)
+	}
+	// A partial title needs the author too.
+	add("Origins", "")
+	if r := h.do("POST", send, book("B04", "Origins: A Story", h1("Words", "")), token); r.body["newBook"] != true {
+		t.Errorf("joined by half a title alone: %v", r.body)
+	}
+}
+
+// A book the catalogs can't answer for doesn't hold up the others.
+func TestFillingGoesOn(t *testing.T) {
+	h := newHarness(t, "*")
+	token := h.link(h.signIn("a@example.com"))
+	h.do("POST", send, book("B01", "First", h1("Words", "")), token)
+	h.do("POST", send, book("B02", "Second", h1("Words", "")), token)
+	f := h.svc.fill.(*filler)
+	f.down = 1
+	h.svc.fillEvery, h.svc.fillPause = time.Millisecond, time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.svc.Run(ctx); close(done) }()
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-done
+	if len(f.ids) < 3 || f.ids[0] != 1 || f.ids[1] != 2 || f.ids[2] != 1 {
+		t.Errorf("order %v, want book 2 before trying book 1 again", f.ids[:min(len(f.ids), 5)])
+	}
+}
+
 func TestDoneAndFilling(t *testing.T) {
 	h := newHarness(t, "*")
 	c := h.signIn("a@example.com")
@@ -447,20 +522,5 @@ func TestDoneAndFilling(t *testing.T) {
 	<-done
 	if len(f.ids) != 1 {
 		t.Errorf("looked up %v, want the one new book once", f.ids)
-	}
-}
-
-func TestSameAuthor(t *testing.T) {
-	for _, c := range []struct {
-		stored, kindle string
-		want           bool
-	}{
-		{`["Cal Newport"]`, "Cal Newport", true}, {`["Cal Newport"]`, "Newport, Cal", true},
-		{`["Neil Gaiman","Terry Pratchett"]`, "Terry Pratchett and Neil Gaiman", true},
-		{`["John Smith"]`, "John Doe", false}, {`[]`, "John Doe", true}, {`["John Smith"]`, "", true},
-	} {
-		if got := sameAuthor(c.stored, c.kindle); got != c.want {
-			t.Errorf("%s and %q: %v", c.stored, c.kindle, got)
-		}
 	}
 }

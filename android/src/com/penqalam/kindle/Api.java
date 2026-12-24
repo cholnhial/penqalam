@@ -19,8 +19,17 @@ final class Api {
 
     volatile String token = "";
 
+    static String newToken() {
+        byte[] b = new byte[32];
+        new java.security.SecureRandom().nextBytes(b);
+        StringBuilder s = new StringBuilder();
+        for (byte x : b) s.append(String.format("%02x", x));
+        return s.toString();
+    }
+
     JSONObject call(String method, String path, JSONObject body) throws IOException {
-        // The phone may lose the connection for a moment; every request is safe to send again.
+        // The phone may lose the connection for a moment. Every request is safe to send again: the
+        // server knows what it has, and linking twice with the same token gives the same answer.
         for (int left = 3; ; left--) {
             try {
                 return once(method, path, body);

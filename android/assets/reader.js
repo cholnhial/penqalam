@@ -10,12 +10,16 @@ window.__pq = (() => {
   let answer = null, turn = 0
 
   async function page(query) {
-    const res = await fetch(location.pathname + query, { credentials: 'same-origin' })
-    if (res.redirected && !new URL(res.url).pathname.startsWith('/notebook')) throw new Error('signed-out')
-    if (!res.ok) throw new Error('status-' + res.status)
+    // Amazon answers a notebook request with a redirect only to have the reader sign in again.
+    // It may lead to another of its hosts, which fetch couldn't follow, so it isn't followed.
+    const res = await fetch(location.pathname + query, { credentials: 'same-origin', redirect: 'manual' })
+    if (res.type === 'opaqueredirect') throw new Error('signed-out')
     const d = new DOMParser().parseFromString(await res.text(), 'text/html')
     // Amazon's notice to automated visitors: the app stops at once and doesn't ask again.
     if (!d.querySelector(PART) && /unauthorized AI agent|violates Amazon.s Conditions/i.test(d.body.textContent)) throw new Error('refused')
+    if (!res.ok) throw new Error('status-' + res.status)
+    // Any page without the notebook's own markup is something else, not an empty or last page.
+    if (!d.querySelector(PART)) throw new Error('unknown-page')
     return d
   }
 
@@ -78,8 +82,6 @@ window.__pq = (() => {
           location: parseInt(place.replace(/\D/g, ''), 10) || 0,
         })
       }
-      // An empty first page must still look like a notebook page, or something is wrong.
-      if (!index && !token && !d.querySelector(PART)) throw new Error('unknown-page')
       return { highlights, next: value(d, '.kp-notebook-annotations-next-page-start'), limit: value(d, '.kp-notebook-content-limit-state') }
     },
   }

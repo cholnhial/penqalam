@@ -40,11 +40,20 @@ public final class Main extends Activity implements Notebook.Listener {
     private boolean opening;    // waiting for the notebook, or for the reader to sign in
     private boolean everything; // read every book again, not only the changed ones
     private boolean signedInAgain;
+    private boolean leaving; // signing out of Amazon
+    /** What this screen is busy with. Android may rebuild the screen at any time (a new theme or
+     *  WebView, say), and the new one carries on with it. */
+    private java.util.function.Consumer<Main> resume;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         saved = getSharedPreferences("app", MODE_PRIVATE);
         api.token = saved.getString("token", "");
+        @SuppressWarnings("unchecked") java.util.function.Consumer<Main> before = (java.util.function.Consumer<Main>) getLastNonConfigurationInstance();
+        if (before == null && saved.getBoolean("leaving", false)) {
+            Notebook.wipe(() -> {});
+            saved.edit().remove("leaving").apply();
+        }
         notebook = new Notebook(this, this);
         root = new FrameLayout(this);
         root.setBackgroundColor(getColor(R.color.paper));
@@ -69,12 +78,15 @@ public final class Main extends Activity implements Notebook.Listener {
             });
         }
         // A link that was already used isn't used again when Android brings the app back.
-        if (state != null || !link(getIntent())) home();
+        if (before != null) before.accept(this);
+        else if (state != null || !link(getIntent())) home();
     }
+
+    @Override public Object onRetainNonConfigurationInstance() { return resume; }
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        if (busy()) return; // finish the import that is running first
+        if (busy() || leaving) return; // finish the import that is running first
         link(i);
     }
 
@@ -85,6 +97,7 @@ public final class Main extends Activity implements Notebook.Listener {
     }
 
     @Override public void onBackPressed() {
+        if (leaving) return; // a few seconds, and it must finish
         if (busy()) {
             new AlertDialog.Builder(this).setMessage("Stop importing? What's already imported stays in Penqalam.")
                 .setPositiveButton("Stop", (d, w) -> { if (work != null) work.interrupt(); }).setNegativeButton("Keep going", null).show();
@@ -102,30 +115,39 @@ public final class Main extends Activity implements Notebook.Listener {
         Uri u = i == null ? null : i.getData();
         String code = u != null && "penqalamkindle".equals(u.getScheme()) ? u.getQueryParameter("code") : null;
         if (code == null || code.isEmpty() || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false;
+        Api fresh = new Api();
+        String token = Api.newToken();
+        connect(fresh, code, token);
+        return true;
+    }
+
+    private void connect(Api fresh, String code, String token) {
+        resume = m -> m.connect(fresh, code, token);
         opening = false;
         waiting("Connecting to Penqalam");
         run(() -> {
-            Api fresh = new Api();
-            JSONObject a = fresh.call("POST", "link", new JSONObject().put("code", code));
-            fresh.token = a.getString("token");
-            String email = a.getString("email");
+            String email = fresh.call("POST", "link", new JSONObject().put("code", code).put("token", token)).getString("email");
+            fresh.token = token;
             ui(() -> {
                 if (email.equals(saved.getString("email", ""))) { keep(fresh.token, email); start(false); }
                 else confirm(fresh, email);
             });
-        });
-        return true;
+        }, () -> connect(fresh, code, token));
     }
 
     /** Anyone can send a link, so the reader checks whose library the notes will go to. */
     private void confirm(Api fresh, String email) {
+        resume = m -> m.confirm(fresh, email);
         screen("Import into this account?", "Your Kindle books, highlights and notes will be added to the Penqalam library of:");
         TextView who = text(email, 17, R.color.ink);
         who.setTypeface(Typeface.DEFAULT_BOLD);
         primary("Yes, continue", () -> { keep(fresh.token, email); home(); });
         secondary("No, that isn't me", () -> {
             waiting("Cancelling");
-            run(() -> { fresh.call("DELETE", "link", null); ui(this::home); });
+            run(() -> {
+                try { fresh.call("DELETE", "link", null); } catch (IOException e) { /* the token is thrown away here anyway */ }
+                ui(this::home);
+            }, null);
         });
     }
 
@@ -137,6 +159,7 @@ public final class Main extends Activity implements Notebook.Listener {
     // ---- Screens
 
     private void home() {
+        resume = null;
         opening = false;
         if (api.token.isEmpty()) {
             screen("Start from Penqalam", "Open Penqalam on this phone, go to Settings, then Kindle, and tap Sync Kindle. That connects this app to your library.");
@@ -168,6 +191,7 @@ public final class Main extends Activity implements Notebook.Listener {
     }
 
     private void problem(String title, String what, Runnable again) {
+        resume = null;
         opening = false;
         screen(title, what);
         if (again != null) primary("Try again", again);
@@ -177,6 +201,7 @@ public final class Main extends Activity implements Notebook.Listener {
     // ---- Importing
 
     private void start(boolean everything) {
+        resume = m -> m.start(everything);
         this.everything = everything;
         signedInAgain = false;
         openNotebook();
@@ -215,7 +240,7 @@ public final class Main extends Activity implements Notebook.Listener {
                 signedInAgain = true;
                 ui(this::openNotebook);
             }
-        });
+        }, () -> start(everything));
     }
 
     private void reading() {
@@ -241,6 +266,7 @@ public final class Main extends Activity implements Notebook.Listener {
     }
 
     private void finished(Sync.Result r) {
+        resume = m -> m.finished(r);
         boolean none = r.newBooks == 0 && r.added == 0 && r.updated == 0;
         String what = r.newBooks > 0 ? "Added " + many(r.newBooks, "book") + " and " + many(r.added, "highlight") + "."
             : r.added > 0 ? "Added " + many(r.added, "highlight") + "." : none ? "There was nothing new on your Kindle." : "";
@@ -256,18 +282,35 @@ public final class Main extends Activity implements Notebook.Listener {
             .setMessage("This signs the app out of Amazon and unlinks it from Penqalam. Everything already imported stays in your library.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Disconnect", (d, w) -> {
-                waiting("Signing out of Amazon");
-                notebook.signOut(site(), confirmed -> run(() -> {
-                    try { api.call("DELETE", "link", null); }
-                    catch (Api.Refused e) { if (!e.code.equals("not_linked")) throw e; }
-                    ui(() -> {
-                        forget();
-                        screen("Kindle disconnected", confirmed ? "This app is signed out of Amazon and no longer linked to Penqalam."
-                            : "Everything this app kept has been deleted, but Amazon didn't confirm the sign-out. To be sure, check your devices in your Amazon account under Login & security.");
-                        primary("Done", this::finishAndRemoveTask);
-                    });
-                }));
+                int site = site();
+                Api old = new Api();
+                old.token = api.token;
+                forget();
+                // If the app is closed before this ends, the next start finishes deleting (onCreate).
+                saved.edit().putBoolean("leaving", true).commit();
+                leave(site, old);
             }).show();
+    }
+
+    private void leave(int site, Api old) {
+        resume = m -> m.leave(site, old);
+        leaving = true;
+        waiting("Signing out of Amazon");
+        notebook.signOut(site, confirmed -> run(() -> {
+            boolean unlinked = true;
+            try { old.call("DELETE", "link", null); }
+            catch (IOException e) { unlinked = e instanceof Api.Refused && ((Api.Refused) e).code.equals("not_linked"); }
+            boolean gone = unlinked;
+            ui(() -> {
+                leaving = false;
+                resume = null;
+                saved.edit().remove("leaving").apply();
+                screen("Kindle disconnected", (confirmed ? "This app is signed out of Amazon."
+                    : "Everything this app kept has been deleted, but Amazon didn't confirm the sign-out. To be sure, check your devices in your Amazon account under Login & security.")
+                    + (gone ? "" : "\n\nPenqalam couldn't be reached. To finish, tap Unlink the app in Penqalam's Settings."));
+                primary("Done", this::finishAndRemoveTask);
+            });
+        }, null));
     }
 
     private void forget() {
@@ -284,23 +327,24 @@ public final class Main extends Activity implements Notebook.Listener {
 
     private interface Job { void run() throws IOException, JSONException; }
 
-    private void run(Job job) {
+    /** again: what Try again does if the job fails, or null for no such button. */
+    private void run(Job job, Runnable again) {
         work = new Thread(() -> {
             try { job.run(); }
-            catch (Exception e) { ui(() -> explain(e)); }
+            catch (Exception e) { ui(() -> explain(e, again)); }
         });
         work.start();
     }
 
-    private void explain(Exception e) {
+    private void explain(Exception e, Runnable again) {
         if (e instanceof Notebook.NotAllowed) refused();
         else if (e instanceof Api.Refused) {
             String code = ((Api.Refused) e).code;
             if (code.equals("not_linked")) forget();
             problem(code.equals("update_required") ? "Update needed" : code.equals("not_linked") || code.equals("bad_code") ? "Not connected" : "Couldn't import", e.getMessage(),
-                code.equals("busy") ? () -> start(everything) : null);
+                code.equals("busy") ? again : null);
         } else if (e instanceof Notebook.Unreadable) {
-            problem("Couldn't read your notes", "Amazon's page wasn't what this app expected, or it was too slow. What was already imported is safe.", () -> start(everything));
+            problem("Couldn't read your notes", "Amazon's page wasn't what this app expected, or it was too slow. What was already imported is safe.", again);
         } else {
             String m = String.valueOf(e.getMessage());
             boolean stopped = e.getMessage() != null && m.toLowerCase().startsWith("stopped");
@@ -309,7 +353,7 @@ public final class Main extends Activity implements Notebook.Listener {
                 stopped ? "What was already imported is in Penqalam. Import again to carry on."
                     : noBooks ? "Amazon listed no books with highlights for this account. If you buy books on another Amazon site, choose it and try again."
                     : e instanceof IOException && e.getMessage() != null ? m : "Something went wrong. Try again in a moment.",
-                noBooks ? null : () -> start(everything));
+                noBooks ? null : again);
         }
     }
 
