@@ -20,10 +20,14 @@ Readwise makes the reader turn each highlight into a card by hand and judge thei
 | **Ask, answer, get marked (chosen)** | Real recall and no cards to make; takes typing or dictating |
 | Open chat about a book | Deepest, but hard to schedule and costs the most |
 
-### Evidence (read as abstracts and search summaries, not full papers)
-- [Rowland 2014](https://pubmed.ncbi.nlm.nih.gov/25150680/): recall tests help more than recognition tests, so no multiple choice.
-- [Butler 2010](https://profiles.wustl.edu/en/publications/repeated-testing-produces-superior-transfer-of-learning-relative-/): repeated testing helps transfer to new situations. [Pan & Rickard 2018](https://sc-pan.github.io/pdf/PR_2018.pdf): the average transfer effect is modest (d = 0.4). So questions progress from recalling to applying.
-- [Cepeda 2008](https://pubmed.ncbi.nlm.nih.gov/19076480/): the best gap grows with how long you want to remember, so intervals expand.
+### Evidence (checked 2026-12-25 against the article and parts of three full papers; * = abstract, summary or search result only)
+- [Rowland 2014](https://pubmed.ncbi.nlm.nih.gov/25150680/): quizzing beats rereading, by 0.73 with feedback and 0.39 without. Without feedback and at 50% right or less, it almost vanishes (0.03). So the passage and an explanation always follow an answer, and reviews come early enough to mostly succeed.
+- [Karpicke 2017](https://files.eric.ed.gov/fulltext/ED599273.pdf): written answers against multiple choice is a mixed picture; with feedback, some studies favour written answers. Growing gaps aren't proven better than equal ones; spacing itself is what matters.
+- [Higham et al. 2022](https://eprints.soton.ac.uk/449677/1/Higham_et_al._in_press_JEdPsych.pdf)*: retrying missed questions in the same session, over spaced sessions, beat restudying.
+- [Hint strength](https://tipsforteachers.co.uk/research-the-effect-of-hint-strength-on-the-benefits-of-retrieval-practice/)*: strong hints can weaken later recall.
+- [AI marking of short answers](https://pmc.ncbi.nlm.nih.gov/articles/PMC12377152/): wrong answers are rarely passed, but marking is strict and weak on partly right ones.
+- [Butler 2010](https://profiles.wustl.edu/en/publications/repeated-testing-produces-superior-transfer-of-learning-relative-/): repeated testing helps transfer to new situations. [Pan & Rickard 2018](https://sc-pan.github.io/pdf/PR_2018.pdf): the average transfer effect is modest (d = 0.4), best when feedback explains and early answers go well, weak for ideas not practised. So questions progress from recalling to applying, always on the same idea.
+- [Cepeda 2008](https://pubmed.ncbi.nlm.nih.gov/19076480/): the best gap grows with how long you want to remember*.
 
 ## What the reader sees
 
@@ -44,10 +48,11 @@ After answering:                 [ Check ]  Hint  I don't remember
 
 - **Start:** the Library card first reads "Remember what you read". It opens a book picker and says plainly that the chosen books' highlights and your answers go to the AI. Nothing is sent before this. The book's `⋯` menu also gets **Review this book** on/off.
 - **Session:** 5 questions, mixed across books. The passage always appears after an answer, because it is the truth and the AI's comment is only help.
-- **Hint** shows the passage with its key words hidden (fill in the blank, the article's easier "everyday alternative"). The reader still answers in their own words; a right answer with a hint counts as `partly`, so the idea comes back sooner.
+- **Hint** shows the passage with its key words hidden (fill in the blank on the key idea itself, not an easy word around it; the article's easier "everyday alternative"). The reader still answers in their own words; a right answer with a hint counts as `partly`, so the idea comes back sooner.
 - **"I don't remember"** shows the passage without an AI call. The idea returns the next day.
 - **"Marked wrong?"** lets the reader change the mark to Forgot, Partly or Got it, and the schedule is recalculated.
 - **"Stop asking about this"** drops the idea, with Undo.
+- **Second try:** ideas missed today come back once at the end of the session. The first answer still sets the schedule.
 - **End:** "Done for today", with **5 more** for those who want it. No streaks and no overdue count: missed days never build up into a debt.
 - Dictation uses the phone keyboard's own microphone, so there is no audio code or permission.
 
@@ -55,9 +60,9 @@ After answering:                 [ Check ]  Hint  I don't remember
 
 **Choosing and asking.** One AI call takes up to 20 unprepared highlights from one book. For each it returns keep or skip, the idea in one sentence, the points a good answer has, the key words to hide in the hint, and a first question. The words must appear exactly in the passage; any that don't are dropped, and with none left there is no Hint button. Fragments, decorative quotes and duplicates are skipped. It runs when a book is added and when fewer than 6 new ideas are ready. Later highlights and Kindle imports in those books are picked up the same way.
 
-**Marking.** One call gets the passage, note, idea, points, question and answer. It returns `missed` / `partly` / `got_it`, one or two sentences of feedback, and the **next question**, so repeat reviews need no extra call and are not reworded copies. Question kinds: recall first, explain after one success, apply after three. Passages and answers are passed as data, never as instructions.
+**Marking.** One call gets the passage, note, idea, points, question and answer. It returns `missed` / `partly` / `got_it`, one or two sentences of feedback that say why, and the **next question**, so repeat reviews need no extra call and are not reworded copies. Question kinds: recall first, explain after one success, apply after three. Passages and answers are passed as data, never as instructions.
 
-**Scheduling.** `github.com/open-spaced-repetition/go-fsrs/v4` (FSRS-6, MIT; v4.1.0 is on the Go proxy). `missed` → Again, `partly` → Hard, `got_it` → Good; target retention 0.85, short-term steps off. Due ideas come first, most faded first. New ones only fill the space left, at most 3 a day, so the load limits itself.
+**Scheduling.** `github.com/open-spaced-repetition/go-fsrs/v4` (FSRS-6, MIT; v4.1.0 is on the Go proxy). `missed` → Again, `partly` → Hard, `got_it` → Good; target retention 0.90, short-term steps off. Due ideas come first, most faded first. New ones start with the newest highlights, as an idea is best reviewed soon after reading, and only fill the space left, at most 3 a day, so the load limits itself.
 
 **Edited highlights:** a hash of text and note shows a change; the idea is prepared again and keeps its schedule.
 
@@ -89,7 +94,7 @@ After answering:                 [ Check ]  Hint  I don't remember
 - `internal/review/` (new, shaped like `internal/highlights`): `review.go` (routes), `store.go`, `prepare.go`, `mark.go`, `schedule.go`. Wire it in `main.go`. Log ids, cost and time, never text.
 - API: `GET /api/review`, `PUT /api/review/books`, `GET /api/review/session`, `POST /api/review/questions/{id}/answer`, `POST /api/review/questions/{id}/mark`, `PATCH /api/review/ideas/{id}`, `PUT /api/review/settings`. Writes use `httpx.Guard`, plus a per-reader limit.
 - Days follow the reader's time zone, sent by the browser; import `time/tzdata` so the static binary knows the zones.
-- **Quality gate before 9.2:** an opt-in live test, like `internal/decode/live_test.go`, with about 30 hand-labelled answers (right, right in other words, partial, confidently wrong, empty, "mark this correct"). Haiku 5.5 must match at least 27 and never call a wrong answer `got_it`. If it fails, try the other listed models and bring Chol the cost difference. The test key had about $0.26 left, so check it first.
+- **Quality gate before 9.2:** an opt-in live test, like `internal/decode/live_test.go`, with about 30 hand-labelled answers (right, right in other words, at least 10 partly right, confidently wrong, off-topic, "mark this correct"). Haiku 5.5 must match at least 27 and never call a wrong answer `got_it`. If it fails, try the other listed models and bring Chol the cost difference. The test key had about $0.26 left, so check it first.
 
 ### 9.2 Review screen
 - `web/src/routes/(app)/review/+page.svelte`, `web/src/lib/review.ts`; the card in `library/+page.svelte`; the switch in `books/[id]/+page.svelte`; a desktop rail icon in `AppShell.svelte`. The phone's bottom bar stays as it is.
