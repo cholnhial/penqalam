@@ -54,7 +54,10 @@ var (
 // hasCredit reports whether the community key has enough credit for a read. The balance is
 // asked for at most once a minute; in between, each read's cost is taken off. When it can't be
 // asked, the last answer stands, and with none yet the read goes ahead (a 402 is the backstop).
-func (c *Community) hasCredit(ctx context.Context) bool {
+func (c *Community) hasCredit(ctx context.Context) bool { return c.hasAtLeast(ctx, c.reserve) }
+
+// hasAtLeast is hasCredit with another floor.
+func (c *Community) hasAtLeast(ctx context.Context, dollars float64) bool {
 	c.mu.Lock()
 	due := c.checked.IsZero() || c.now().Sub(c.checked) >= c.every
 	if due {
@@ -76,7 +79,7 @@ func (c *Community) hasCredit(ctx context.Context) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return !c.empty && (!c.known || c.left >= c.reserve)
+	return !c.empty && (!c.known || c.left >= dollars)
 }
 
 // lowAt is the balance, in dollars, under which health reports the free reader's credit as low:

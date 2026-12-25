@@ -88,6 +88,19 @@ func (s store) claimCommunityPage(ctx context.Context, userID int64, day string,
 	return n == 1, err
 }
 
+// claimReviewCall is claimCommunityPage for the AI calls of Review, which are counted apart.
+func (s store) claimReviewCall(ctx context.Context, userID int64, day string, limit int) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO community_usage (user_id, day, review_calls) VALUES (?, ?, 1)
+		ON CONFLICT (user_id, day) DO UPDATE SET review_calls = review_calls + 1 WHERE review_calls < ?`,
+		userID, day, limit)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // pruneCommunity forgets the counts of days before day.
 func (s store) pruneCommunity(ctx context.Context, before string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM community_usage WHERE day < ?`, before)

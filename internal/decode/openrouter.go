@@ -80,21 +80,59 @@ func (o *OpenRouter) Decode(ctx context.Context, jpeg []byte, opts Options) (*Pa
 	if opts.Highlights {
 		prompt, ask = HighlightPrompt, "Transcribe this page and report its highlighter marks."
 	}
+	a, err := o.complete(ctx, opts.Key, model, prompt, []any{
+		map[string]any{"type": "text", "text": ask},
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)}},
+	}, "page", pageSchema(opts.Highlights), 16000)
+	if err != nil {
+		return nil, err
+	}
+	mp, err := parsePage(a.Content)
+	if err != nil {
+		return nil, err
+	}
+	p := mp.page(model)
+	p.Cost, p.InputTokens, p.OutputTokens = a.Cost, a.InputTokens, a.OutputTokens
+	return p, nil
+}
+
+// Question asks a model for JSON about some text.
+type Question struct {
+	System, User string
+	Name         string // the schema's name
+	Schema       map[string]any
+	MaxTokens    int
+}
+
+// Answer is a model's reply, with its usage as OpenRouter reported it.
+type Answer struct {
+	Content      string
+	Model        string
+	Cost         float64 // US dollars
+	InputTokens  int
+	OutputTokens int
+}
+
+// Ask puts a question about text to a model, under the same terms as a page.
+func (o *OpenRouter) Ask(ctx context.Context, key, model string, q Question) (*Answer, error) {
+	return o.complete(ctx, key, model, q.System, q.User, q.Name, q.Schema, q.MaxTokens)
+}
+
+// complete sends one chat completion that must answer in the schema. content is the user's
+// message: text, or a list of parts.
+func (o *OpenRouter) complete(ctx context.Context, key, model, system string, content any, name string, schema map[string]any, maxTokens int) (*Answer, error) {
 	body := map[string]any{
 		"model": model,
 		"messages": []any{
-			map[string]any{"role": "system", "content": prompt},
-			map[string]any{"role": "user", "content": []any{
-				map[string]any{"type": "text", "text": ask},
-				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)}},
-			}},
+			map[string]any{"role": "system", "content": system},
+			map[string]any{"role": "user", "content": content},
 		},
-		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "page", "strict": true, "schema": pageSchema(opts.Highlights)}},
-		// Never a provider that keeps or trains on the page, and only those that honour the schema.
+		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": name, "strict": true, "schema": schema}},
+		// Never a provider that keeps or trains on the text, and only those that honour the schema.
 		"provider":   map[string]any{"data_collection": "deny", "require_parameters": true},
 		"reasoning":  map[string]any{"effort": "low"}, // reading a page needs little
-		"max_tokens": 16000,
-		"usage":      map[string]any{"include": true}, // the cost of the read, for logs and the community budget
+		"max_tokens": maxTokens,
+		"usage":      map[string]any{"include": true}, // the cost, for logs and the community budget
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
@@ -118,7 +156,7 @@ func (o *OpenRouter) Decode(ctx context.Context, jpeg []byte, opts Options) (*Pa
 		if err != nil {
 			return err
 		}
-		return o.call(ctx, http.MethodPost, "/api/v1/chat/completions", opts.Key, raw, &resp)
+		return o.call(ctx, http.MethodPost, "/api/v1/chat/completions", key, raw, &resp)
 	}
 	err := send()
 	if errors.Is(err, errNoReasoning) {
@@ -146,13 +184,8 @@ func (o *OpenRouter) Decode(ctx context.Context, jpeg []byte, opts Options) (*Pa
 	case c.FinishReason == "error":
 		return nil, fmt.Errorf("%w: the provider failed partway", ErrFailed)
 	}
-	mp, err := parsePage(c.Message.Content)
-	if err != nil {
-		return nil, err
-	}
-	p := mp.page(model)
-	p.Cost, p.InputTokens, p.OutputTokens = resp.Usage.Cost, resp.Usage.PromptTokens, resp.Usage.CompletionTokens
-	return p, nil
+	return &Answer{Content: c.Message.Content, Model: model, Cost: resp.Usage.Cost,
+		InputTokens: resp.Usage.PromptTokens, OutputTokens: resp.Usage.CompletionTokens}, nil
 }
 
 // parsePage reads the model's JSON, forgiving a code fence or a one-item array around it.

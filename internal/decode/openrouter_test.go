@@ -305,3 +305,45 @@ func TestDecodeHighlights(t *testing.T) {
 		t.Fatalf("plain request changed: %v", run)
 	}
 }
+
+var textQuestion = Question{
+	System: "Mark the answer.", User: "The answer is 42.", Name: "mark", MaxTokens: 500,
+	Schema: map[string]any{"type": "object"},
+}
+
+func TestAskSendsTextAndSchema(t *testing.T) {
+	o, bodies, _ := fake(t, func(w http.ResponseWriter, _ map[string]any) {
+		io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"mark\":\"got_it\"}"}}],"usage":{"prompt_tokens":10,"completion_tokens":4,"cost":0.0003}}`)
+	})
+	a, err := o.Ask(context.Background(), "sk-or-test", CommunityModel, textQuestion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Content != `{"mark":"got_it"}` || a.Cost != 0.0003 || a.InputTokens != 10 || a.OutputTokens != 4 || a.Model != CommunityModel {
+		t.Fatalf("answer: %+v", a)
+	}
+	body := (*bodies)[0]
+	provider := body["provider"].(map[string]any)
+	format := body["response_format"].(map[string]any)["json_schema"].(map[string]any)
+	if provider["data_collection"] != "deny" || provider["require_parameters"] != true || format["strict"] != true || format["name"] != "mark" {
+		t.Fatalf("provider %v, format %v", provider, format)
+	}
+	msgs := body["messages"].([]any)
+	if msgs[0].(map[string]any)["content"] != "Mark the answer." || msgs[1].(map[string]any)["content"] != "The answer is 42." || body["max_tokens"] != float64(500) {
+		t.Fatalf("messages: %v", body)
+	}
+}
+
+func TestAskRetriesWithoutReasoning(t *testing.T) {
+	o, bodies, _ := fake(t, func(w http.ResponseWriter, body map[string]any) {
+		if body["reasoning"] != nil {
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":{"code":400,"message":"reasoning is not supported"}}`)
+			return
+		}
+		io.WriteString(w, completion("{}", "stop"))
+	})
+	if _, err := o.Ask(context.Background(), "sk-or-test", CommunityModel, textQuestion); err != nil || len(*bodies) != 2 {
+		t.Fatalf("err %v after %d requests", err, len(*bodies))
+	}
+}
