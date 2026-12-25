@@ -5,6 +5,7 @@ go 1.26.0
 toolchain go1.27.5
 
 require (
+	github.com/open-spaced-repetition/go-fsrs/v4 v4.1.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/time v0.16.0
 	modernc.org/sqlite v1.64.0
