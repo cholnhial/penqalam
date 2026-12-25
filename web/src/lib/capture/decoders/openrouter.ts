@@ -22,7 +22,7 @@ const base64 = (blob: Blob) =>
 export const openrouter: Decoder = {
   id: 'openrouter',
   label: 'OpenRouter',
-  async decode({ photo, turned, findUpright }, onProgress) {
+  async decode({ photo, turned, findUpright, highlights }, onProgress) {
     const t0 = performance.now()
     // The photo as taken, whatever way up: the model reads it anyway and says how to turn it.
     onProgress('Sending the page to be read…', 0.1)
@@ -37,7 +37,7 @@ export const openrouter: Decoder = {
     }, 400)
     let doc: PageDoc
     try {
-      doc = await api<PageDoc>('POST', '/decode', { image })
+      doc = await api<PageDoc>('POST', '/decode', { image, ...(highlights ? { highlights } : {}) })
     } finally {
       clearInterval(timer)
     }

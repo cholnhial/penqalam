@@ -16,6 +16,7 @@
   import { docTokens, rangeText, type Block, type PageDoc, type Piece } from '$lib/capture/doc'
   import { bodyStart, firstSentenceEnd, nearestBox } from '$lib/capture/text'
   import type { Box, Passage } from '$lib/capture/types'
+  import { highlightBg } from '$lib/highlightColor'
   import { cn } from '$lib/utils'
 
   let {
@@ -90,12 +91,16 @@
 
   const highlightAt = (k: number) => passages.find((p) => k >= p.start && k <= p.end)
   const inSel = (k: number) => !!sel && k >= sel.a && k <= sel.b
-  const inHl = (k: number) => !!highlightAt(k)
+  /** The highlight's colour behind token k. */
+  const hlBg = (k: number) => {
+    const p = highlightAt(k)
+    return p && highlightBg(p.color)
+  }
   /** Paint the space after token k too, when the run carries on past it. */
   const selSpace = (k: number) => !!sel && k >= sel.a && k < sel.b
   const hlSpace = (k: number) => {
     const p = highlightAt(k)
-    return !!p && k + 1 <= p.end
+    return p && k + 1 <= p.end && highlightBg(p.color)
   }
 
   function select(next: Sel) {
@@ -471,10 +476,10 @@
     {@const block = doc.blocks[bi]}
     <p class={blockClass(block, doc.blocks[bi - 1], bi)} data-kind={block.kind}>
       {#each words as t, j (t.k)}
-        {#if t.br}<br />{:else if j > 0}<span class={cn('py-[0.08em]', hlSpace(t.k - 1) && 'bg-hl-yellow', selSpace(t.k - 1) && 'bg-pen/25')}>{' '}</span>{/if}<span
+        {#if t.br}<br />{:else if j > 0}<span class={cn('py-[0.08em]', hlSpace(t.k - 1), selSpace(t.k - 1) && 'bg-pen/25')}>{' '}</span>{/if}<span
           data-k={t.k}
           data-word={t.text}
-          class={cn('py-[0.08em]', inHl(t.k) && 'bg-hl-yellow', inSel(t.k) && 'bg-pen/25')}
+          class={cn('py-[0.08em]', hlBg(t.k), inSel(t.k) && 'bg-pen/25')}
           >{#each t.pieces as piece, pi (pi)}{#if piece.sup}<sup class="text-[0.65em] text-muted-foreground">{piece.text}</sup>{:else if plain(piece)}{piece.text}{:else}<span class={pieceClass(piece)}>{piece.text}</span>{/if}{/each}</span
         >
       {/each}

@@ -5,6 +5,8 @@
   // device, open until the next photo, so the reader can come back and highlight more.
   // A passage can carry on to the next page: the arrow saves what this page has of it and takes
   // the next photo, and Finish saves the whole as one highlight, "pages 135–136".
+  // With the switch on, the AI reader also lifts what the reader marked with a highlighter: each
+  // mark is saved straight away in its colour, and one that runs over the page is joined.
   import { onMount, tick } from 'svelte'
   import { goto } from '$app/navigation'
   import { page as route } from '$app/state'
@@ -21,19 +23,23 @@
   import RotateCw from '@lucide/svelte/icons/rotate-cw'
   import Plus from '@lucide/svelte/icons/plus'
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert'
+  import Highlighter from '@lucide/svelte/icons/highlighter'
   import Sparkles from '@lucide/svelte/icons/sparkles'
   import { Button } from '$lib/components/ui/button'
   import { Input } from '$lib/components/ui/input'
+  import { Switch } from '$lib/components/ui/switch'
   import BookCover from '$lib/components/BookCover.svelte'
   import PageText from '$lib/components/PageText.svelte'
   import PageSearch from '$lib/components/PageSearch.svelte'
   import { byline, getBook, listBooks, type Book } from '$lib/books'
   import { getDecoding, modelName, readsWithAI, type Decoding } from '$lib/decoding'
-  import { addHighlight, deleteHighlight, pagesLabel, updateHighlight } from '$lib/highlights'
+  import { addHighlight, deleteHighlight, listHighlights, pagesLabel, updateHighlight } from '$lib/highlights'
+  import { highlightEdge, highlightName } from '$lib/highlightColor'
   import { decode, rotate } from '$lib/capture/image'
-  import { docTokens, rangeText, type Turn } from '$lib/capture/doc'
+  import { docTokens, docText, rangeText, type Turn } from '$lib/capture/doc'
+  import { alreadySaved, carryOn, lifted, type Lifted } from '$lib/capture/lift'
   import { decodePage, type DecodeInput } from '$lib/capture/decoders'
-  import { bodyEnd, joinPages, makePassage, pageRange, startsParagraph } from '$lib/capture/text'
+  import { bodyEnd, bodyStart, joinPages, makePassage, pageRange, startsParagraph } from '$lib/capture/text'
   import { current, loadCurrent, persist, persistNow, type Carry, type OpenPage, type OpenPassage } from '$lib/capture/current.svelte'
   import { cn } from '$lib/utils'
 
@@ -83,6 +89,26 @@
   })
   const usesModel = $derived(readsWithAI(decoding))
 
+  // Lift highlighter marks too? Remembered on this device. Only the AI reader can.
+  const LIFT = 'lift-highlights'
+  let lifting = $state(false)
+  onMount(() => {
+    try {
+      lifting = localStorage.getItem(LIFT) === '1'
+    } catch {
+      // storage blocked
+    }
+  })
+  function setLifting(on: boolean) {
+    lifting = on
+    try {
+      if (on) localStorage.setItem(LIFT, '1')
+      else localStorage.removeItem(LIFT)
+    } catch {
+      // storage blocked: the choice lasts for this visit
+    }
+  }
+
   // --- the open page ---
   const open = $derived<OpenPage | null>(current.page && current.page.bookId === bookId ? current.page : null)
   const flat = $derived(open ? docTokens(open.doc).flat() : [])
@@ -122,7 +148,7 @@
     const mine = begin()
     try {
       await tickFrame()
-      await read(mine, { photo: await decode(file), turned: 0, findUpright: true })
+      await read(mine, { photo: await decode(file), turned: 0, findUpright: true, highlights: usesModel && lifting })
     } catch (e) {
       failed(mine, e)
     }
@@ -173,6 +199,7 @@
     if (!page || page.carry || again) return page?.carry
     const p = page.passages.find((q) => q.id === page.continues)
     if (!p) return
+    await lifts // it may still be waiting its turn
     await settle(p)
     return {
       id: p.id,
@@ -181,6 +208,9 @@
       from: p.lead?.from || page.pageNumber,
       pages: pagesOf(page, p),
       kind: page.doc.blocks[flat[p.end].block].kind,
+      color: p.color,
+      last: page.pageNumber,
+      offered: page.offered,
     }
   }
 
@@ -196,8 +226,19 @@
     if (out.doc.source === 'community' && decoding?.community) decoding.community.left = Math.max(decoding.community.left - 1, 0)
     const photo = await jpeg(out.upright)
     if (mine !== run) return
+    const before = open
     const carry = await carryOver(again)
+    const words = docTokens(out.doc).flat()
+    let found = lifted(out.doc, words)
+    const saved = found.length ? await listHighlights(bookId).catch(() => []) : []
     if (mine !== run) return
+    // A passage carried here: does this page open with the rest of it?
+    const first = bodyStart(out.doc, words)
+    const opening = found.find((f) => f.start <= first && f.end >= first)
+    // The same page again, when its number can't tell.
+    const retaken = !!before && !before.carry && docText(before.doc) === docText(out.doc)
+    let fate = carry && carryOn(carry, out.doc.pageNumber ?? '', opening)
+    if (carry?.offered && retaken && carry.serverId !== undefined) fate = 'drop'
     // The new page replaces the open one. Its highlights are already saved to their book.
     current.page = {
       bookId,
@@ -207,11 +248,58 @@
       pageNumber: out.doc.pageNumber ?? '',
       stats: { ms: out.ms, firstRun: !!out.firstRun, turned: out.turned },
       notice: out.notice ?? '',
-      carry: carry && $state.snapshot(carry),
+      carry: carry && fate !== 'drop' ? $state.snapshot(carry) : undefined,
     }
+    if (input.highlights && out.doc.engine === 'openrouter') current.page.lift = { found: found.length, had: 0 }
+    if (carry && opening && fate === 'join') {
+      finish(opening.start, opening.end, true)
+      found = found.filter((f) => f !== opening)
+      toast(`Joined with the part from ${carry.pages ? pagesLabel(carry.pages) : 'the page before'}.`)
+    }
+    if (open && found.length) lift(open, found, saved)
+    if (open) offerNext(open)
     persistNow()
     working = false
-    if (carry) showStrip('start')
+    if (fate === 'ask') showStrip('start')
+  }
+
+  // --- highlights lifted off the page ---
+  /** The lifted highlights being saved: one after another, so the book keeps the page's order. */
+  let lifts: Promise<void> = Promise.resolve()
+
+  /** Adds the marks found on the page as highlights, and saves those the book doesn't have. */
+  function lift(page: OpenPage, found: Lifted[], saved: Awaited<ReturnType<typeof listHighlights>>) {
+    const left = [...saved]
+    const fresh: string[] = []
+    let had = 0
+    for (const { start, end, color } of found) {
+      const p = makePassage(flat, start, end)
+      const known = alreadySaved(left, p.text, page.pageNumber)
+      if (known) had++
+      if (known === 'part') continue // within a highlight that's already joined over its pages
+      if (known) left.splice(left.indexOf(known), 1)
+      else fresh.push(p.id)
+      page.passages.push({ ...p, color, serverId: known?.id, state: known ? 'saved' : 'saving' })
+    }
+    page.passages.sort((x, y) => x.start - y.start)
+    if (page.lift) page.lift.had = had
+    lifts = (async () => {
+      for (const id of fresh) {
+        const p = page.passages.find((q) => q.id === id)
+        if (!p || p.serverId !== undefined) continue // removed or saved meanwhile
+        send(page, p)
+        await chains.get(id)
+      }
+    })()
+  }
+
+  /** A lifted highlight that runs to the foot of the page probably carries on: offer the next. */
+  function offerNext(page: OpenPage) {
+    if (page.carry || page.continues) return // the reader is still placing the last one
+    const p = page.passages.find((q) => q.color && q.end >= bodyEnd(page.doc, flat) && q.start <= bodyEnd(page.doc, flat))
+    if (!p) return
+    page.continues = p.id
+    page.offered = true
   }
 
   // --- saving highlights, as they're made ---
@@ -252,7 +340,7 @@
       const pageNumber = pagesOf(page, p)
       try {
         if (p.serverId === undefined) {
-          const h = await addHighlight(page.bookId, { text: p.text, pageNumber, engine: page.doc.engine })
+          const h = await addHighlight(page.bookId, { text: p.text, pageNumber, engine: page.doc.engine, color: p.color })
           p.serverId = h.id
         } else {
           await updateHighlight(p.serverId, { text: p.text, pageNumber })
@@ -262,7 +350,7 @@
         p.state = 'error'
       }
       // The camera may be open over this page: keep the ID before the phone can close the app.
-      if (page.continues) persistNow()
+      if (page.continues || p.color) persistNow()
       else persist()
     })
   }
@@ -339,23 +427,35 @@
     const p = page.passages.find((q) => q.id === id)
     // One that's already there stays as it is, with any changes made to its text by hand.
     page.continues = p && p.start === a && p.end === end ? p.id : highlight(a, end)
+    page.offered = false
     persistNow()
     showStrip('center')
     cameraInput?.click()
   }
 
-  /** The end of a passage carried over from the last page: it's one highlight now. */
-  function finish(a: number, b: number) {
+  /** The end of a passage carried over from the last page: it's one highlight now. Any lifted here
+   * that it touches become part of it. `itself`: its ink showed where it ends, not the reader. */
+  function finish(a: number, b: number, itself = false) {
     const page = open
     const carry = page?.carry
     if (!page || !carry) return
-    const { id, serverId, text, from, kind } = $state.snapshot(carry)
-    page.passages = [...page.passages, { ...makePassage(flat, a, b), id, serverId, lead: { text, from, kind }, state: 'saving' }]
+    const { id, serverId, text, from, kind, color } = $state.snapshot(carry)
+    const touches = (q: OpenPassage) => q.start <= b && q.end >= a
+    const taken = page.passages.filter(touches)
+    for (const q of taken) forget(q)
+    a = Math.min(a, ...taken.map((q) => q.start))
+    b = Math.max(b, ...taken.map((q) => q.end))
+    page.passages = [
+      ...page.passages.filter((q) => !taken.includes(q)),
+      { ...makePassage(flat, a, b), id, serverId, color, lead: { text, from, kind }, state: 'saving' as const },
+    ].sort((x, y) => x.start - y.start)
     page.carry = undefined
     const p = page.passages.find((q) => q.id === id)!
     p.text = textOf(page, p)
     save(page, p)
     search?.close()
+    // The reader said where this one ends; another may still run to the foot of the page.
+    if (!itself && b < bodyEnd(page.doc, flat)) offerNext(page)
   }
 
   /** It doesn't carry on after all: what's saved of it stays as it is. */
@@ -366,13 +466,14 @@
     const carry = page.carry
     if (!carry) {
       page.continues = undefined
+      page.offered = false
       persist()
       return
     }
     if (carry.serverId === undefined) {
       // The last page's part never reached the server: save it before letting go of it.
       try {
-        const h = await addHighlight(page.bookId, { text: carry.text, pageNumber: carry.pages, engine: page.doc.engine })
+        const h = await addHighlight(page.bookId, { text: carry.text, pageNumber: carry.pages, engine: page.doc.engine, color: carry.color })
         carry.serverId = h.id
       } catch {
         toast.error("Couldn't save the part from the page before. Check your connection and try again.")
@@ -380,6 +481,7 @@
       }
     }
     page.carry = undefined
+    offerNext(page)
     persist()
     kept(carry.pages)
   }
@@ -392,6 +494,7 @@
     p.end = end
     p.text = textOf(page, p)
     p.edited = false
+    if (page.offered && page.continues === id && end < bodyEnd(page.doc, flat)) page.continues = undefined
     save(page, p, 700) // marks move in bursts: save once they settle
   }
 
@@ -448,6 +551,16 @@
   }
 
   const saved = $derived(open ? open.passages.filter((p) => p.state === 'saved').length : 0)
+
+  /** What came of looking for highlighter marks. */
+  const liftLine = $derived.by(() => {
+    if (!open?.lift) return ''
+    const { found, had } = open.lift
+    if (!found) return 'No highlighter marks found on this page. You can still select passages below.'
+    const n = (k: number) => `${k} ${k === 1 ? 'highlight' : 'highlights'}`
+    if (had === found) return `${n(found)} found, already in this book.`
+    return `${n(found)} lifted from the page${had ? `, ${had} of them already in this book` : ''}. Tap one to adjust or remove it.`
+  })
 
   /** The last few words, to show where a passage broke off. */
   const tail = (text: string) => {
@@ -547,6 +660,16 @@
     </p>
   {/if}
 
+  {#if usesModel}
+    <div class="mt-3 flex items-center justify-between gap-4 px-1">
+      <label for="lift" class="min-w-0 flex-1 cursor-pointer">
+        <span class="block font-medium">Lift highlights from the page</span>
+        <span id="lift-hint" class="block text-sm text-muted-foreground">Saves what you marked with a highlighter.</span>
+      </label>
+      <Switch id="lift" aria-describedby="lift-hint" checked={lifting} onCheckedChange={setLifting} data-testid="lift-switch" />
+    </div>
+  {/if}
+
   {#if working}
     <div class="mt-6" role="status" aria-live="polite">
       <div class="h-1 overflow-hidden rounded-full bg-muted">
@@ -637,6 +760,12 @@
           <span>{open.notice}</span>
         </p>
       {/if}
+      {#if open.lift && flat.length}
+        <p class="mt-3 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm" role="status" data-testid="lift-result">
+          <Highlighter class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <span>{liftLine}</span>
+        </p>
+      {/if}
       {#if flat.length === 0}
         <p class="mt-6 text-muted-foreground">
           No text found on this photo. Try <button type="button" class="underline" onclick={() => (view = 'photo')}>rotating it</button>, or take a closer
@@ -667,7 +796,7 @@
         {#if open.continues}
           <div bind:this={strip} class="mt-3 rounded-lg bg-muted p-3 pt-1 text-sm" role="status" data-testid="next-strip">
             <div class="-mr-2 flex items-center justify-between gap-2">
-              <p>Your highlight continues on the next page.</p>
+              <p>{open.offered ? 'This highlight runs to the end of the page. Does it continue on the next?' : 'Your highlight continues on the next page.'}</p>
               <Button variant="ghost" size="icon" class="size-9 shrink-0" aria-label="Stop continuing" title="Stop continuing" onclick={stopCarrying}>
                 <X class="size-4" />
               </Button>
@@ -699,7 +828,8 @@
       {/if}
       <ul class="mt-3 grid gap-3">
         {#each open.passages as p (p.id)}
-          <li class="rounded-lg border border-l-4 border-l-hl-yellow bg-card p-3" data-testid="passage">
+          <li class={['rounded-lg border border-l-4 bg-card p-3', highlightEdge(p.color)]} data-testid="passage" data-color={p.color}>
+            {#if p.color}<span class="sr-only">{highlightName(p.color)}</span>{/if}
             <div class="flex items-center gap-2 text-xs text-muted-foreground">
               <span class="flex items-center gap-1" data-testid="save-state" data-state={p.state}>
                 {#if p.state === 'saved'}

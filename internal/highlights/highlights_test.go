@@ -296,3 +296,30 @@ func TestAcrossPages(t *testing.T) {
 	}
 	expect(t, h.do("POST", "/api/books/"+book+"/highlights", map[string]string{"text": long, "pageNumber": "135–136"}, c), 201, "")
 }
+
+// A lifted highlight keeps its highlighter's colour (Stage 8); others have none.
+func TestColour(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	book := h.book(c, "The Righteous Mind")
+	path := "/api/books/" + book + "/highlights"
+	r := h.do("POST", path, map[string]string{"text": "in green ink", "pageNumber": "135", "color": "green"}, c)
+	expect(t, r, 201, "")
+	if r.highlight()["color"] != "green" {
+		t.Fatalf("added: %v", r.highlight())
+	}
+	id := strconv.Itoa(int(r.highlight()["id"].(float64)))
+	r = h.do("PATCH", "/api/highlights/"+id, map[string]string{"text": "in green ink still"}, c)
+	if r.highlight()["color"] != "green" {
+		t.Fatalf("changed: %v", r.highlight())
+	}
+	if r = h.do("POST", path, map[string]string{"text": "by hand", "pageNumber": "136"}, c); r.highlight()["color"] != "" {
+		t.Fatalf("by hand: %v", r.highlight())
+	}
+	expect(t, h.do("POST", path, map[string]string{"text": "x", "color": "beige"}, c), 400, "invalid")
+	list := h.do("GET", path, nil, c).body["highlights"].([]any)
+	found := h.do("GET", "/api/highlights/search?q=green", nil, c).body["results"].([]any)
+	if len(list) != 2 || list[0].(map[string]any)["color"] != "green" || len(found) != 1 || found[0].(map[string]any)["color"] != "green" {
+		t.Fatalf("list %v, search %v", list, found)
+	}
+}

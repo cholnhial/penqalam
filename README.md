@@ -92,6 +92,8 @@ Decoders are pluggable (`web/src/lib/capture/decoders/`, and `internal/decode` o
 
 The page is shown as text and highlighted like an e-reader: long-press a word, drag the two marks, **Highlight**. The image, layout and page code is in `web/src/lib/capture/` (unit-tested with Vitest, `npm test`) and the reading view in `web/src/lib/components/PageText.svelte`.
 An opt-in live test reads real photos with OpenRouter: `OPENROUTER_API_KEY=… PENQALAM_LIVE_IMAGES=page.jpg go test ./internal/decode -run Live -v`.
+**Lifting highlights:** with the switch in Capture on (off at first, remembered per device), `POST /api/decode` gets `highlights: true`, and the model reads the page with `HighlightPrompt`, which also marks each run of text with the colour of the highlighter ink over it. `lift.ts` turns those into ranges of words, saved straight away in their colour. One that runs to the page's last word offers the next page and is joined when that page opens with its rest. Photographing a page again doesn't save its highlights twice. Only the AI reader lifts; Tesseract never does.
+Add `PENQALAM_LIVE_HIGHLIGHTS=1` to the live test to check lifting.
 The OCR engine and English model are copied from `node_modules` into `web/static/ocr/<versions>/` at build time (`web/ocr.config.js`).
 They are served by Penqalam with permanent caching; nothing is fetched from a CDN, and the photo is not uploaded.
 
@@ -103,7 +105,7 @@ Highlights are saved to the book as they're made, each with the page number read
 **Importing from Kindle** (in progress; `internal/kindle`): an Android app reads the reader's Kindle notebook on their own phone and sends only the books, their covers and the notes here. Kindle's cover replaces the catalogs' one; books that aren't on Kindle keep theirs. It is linked with a one-time code and gets a token that can import and nothing else; Amazon sign-ins never reach the server. Importing again adds only what's new, keeps edits made in Penqalam and doesn't bring back what was deleted.
 The server keeps only the highlight: no page photo and no page text. The open page (its text, photo and highlights) stays on the phone in IndexedDB until the reader takes a new photo or picks another book (`web/src/lib/capture/current.svelte.ts`), and is cleared on sign-out.
 
-API (`/api/…`, signed in): `GET books/{id}/highlights` (sorted by page, then by time), `POST books/{id}/highlights` (`{text, pageNumber, engine}` → 201), `PATCH highlights/{id}` (`{text?, pageNumber?, note?}`), `DELETE highlights/{id}` (204).
+API (`/api/…`, signed in): `GET books/{id}/highlights` (sorted by page, then by time), `POST books/{id}/highlights` (`{text, pageNumber, engine, color?}` → 201; `color` is yellow, green, blue, pink, orange or purple, for a lifted highlight), `PATCH highlights/{id}` (`{text?, pageNumber?, note?}`), `DELETE highlights/{id}` (204).
 Text is 1–5,000 characters, the page number up to 20 and the note up to 5,000 (`400 invalid`). Another reader's book or highlight is `404 not_found`. Writes are limited to 120 per reader, refilled at 2 a second (`429`). Deleting a book deletes its highlights; `GET books` and `GET books/{id}` report `highlightCount`.
 
 ## The book (landing page)

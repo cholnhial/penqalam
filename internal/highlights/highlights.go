@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cholnhial/penqalam/internal/auth"
+	"github.com/cholnhial/penqalam/internal/decode"
 	"github.com/cholnhial/penqalam/internal/httpx"
 )
 
@@ -40,6 +41,7 @@ type Highlight struct {
 	PageNumber string `json:"pageNumber"` // as printed; "135–136" when it spans pages
 	Engine     string `json:"engine"`
 	Location   int64  `json:"location"` // Kindle's place in the book; 0 when there is none
+	Color      string `json:"color"`    // the highlighter's, when lifted off a marked page; else ""
 	CreatedAt  int64  `json:"createdAt"`
 	UpdatedAt  int64  `json:"updatedAt"`
 }
@@ -115,6 +117,7 @@ type addRequest struct {
 	Text       string `json:"text"`
 	PageNumber string `json:"pageNumber"`
 	Engine     string `json:"engine"`
+	Color      string `json:"color"`
 }
 
 // clean checks and tidies the text fields; it returns a message for the reader when one is wrong.
@@ -160,11 +163,14 @@ func (s *Service) handleAdd(w http.ResponseWriter, r *http.Request) {
 	if problem == "" && !slices.Contains(engines, in.Engine) {
 		problem = "Unknown page reader."
 	}
+	if problem == "" && in.Color != "" && !slices.Contains(decode.Colours, in.Color) {
+		problem = "Unknown highlight colour."
+	}
 	if problem != "" {
 		httpx.Error(w, http.StatusBadRequest, "invalid", problem)
 		return
 	}
-	h, err := s.store.add(r.Context(), u.ID, bookID, Highlight{Text: text, PageNumber: in.PageNumber, Engine: in.Engine}, s.now().Unix())
+	h, err := s.store.add(r.Context(), u.ID, bookID, Highlight{Text: text, PageNumber: in.PageNumber, Engine: in.Engine, Color: in.Color}, s.now().Unix())
 	if err != nil {
 		httpx.Internal(w, "highlights: add", err)
 		return

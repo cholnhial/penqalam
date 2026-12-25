@@ -62,7 +62,8 @@ export async function decodePage(
           : code === 'community_empty'
             ? 'The free reader’s credit has run out for now, so this page was read on your phone.'
             : `The page couldn't be read (${whyFailed(e)}). It was read on your phone instead.`
-      return { ...(await tesseract.decode(input, onProgress)), notice }
+      const unlifted = input.highlights ? ' Your highlighter marks weren’t lifted; only the AI reader can do that.' : ''
+      return { ...(await tesseract.decode(input, onProgress)), notice: notice + unlifted }
     }
   }
   return tesseract.decode(input, onProgress)

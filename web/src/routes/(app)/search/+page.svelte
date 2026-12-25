@@ -13,6 +13,7 @@
   import { Skeleton } from '$lib/components/ui/skeleton'
   import { errorMessage } from '$lib/api'
   import { place, searchHighlights, type SearchResult } from '$lib/highlights'
+  import { highlightEdge, highlightName } from '$lib/highlightColor'
   import { marks } from '$lib/marks'
 
   const desktop = new MediaQuery('min-width: 768px')
@@ -126,9 +127,10 @@
         <li>
           <a
             href="/books/{r.book.id}#h-{r.id}"
-            class="block rounded-lg border border-l-4 border-l-hl-yellow bg-card py-3 pr-3 pl-4 transition-colors hover:bg-muted/60"
+            class={['block rounded-lg border border-l-4 bg-card py-3 pr-3 pl-4 transition-colors hover:bg-muted/60', highlightEdge(r.color)]}
             data-testid="search-result"
           >
+            {#if r.color}<span class="sr-only">{highlightName(r.color)}: </span>{/if}
             <p class="line-clamp-6 font-serif text-lg leading-snug whitespace-pre-line">
               {#each marks(r.text, q) as p, i (i)}{#if p.mark}<mark class="rounded-sm bg-hl-yellow text-foreground">{p.text}</mark>{:else}{p.text}{/if}{/each}
             </p>

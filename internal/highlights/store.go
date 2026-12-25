@@ -10,11 +10,11 @@ var errNotFound = errors.New("highlights: not found")
 
 type store struct{ db *sql.DB }
 
-const columns = `id, book_id, text, note, page_number, engine, location, created_at, updated_at`
+const columns = `id, book_id, text, note, page_number, engine, location, color, created_at, updated_at`
 
 func scan(row interface{ Scan(...any) error }) (*Highlight, error) {
 	var h Highlight
-	err := row.Scan(&h.ID, &h.BookID, &h.Text, &h.Note, &h.PageNumber, &h.Engine, &h.Location, &h.CreatedAt, &h.UpdatedAt)
+	err := row.Scan(&h.ID, &h.BookID, &h.Text, &h.Note, &h.PageNumber, &h.Engine, &h.Location, &h.Color, &h.CreatedAt, &h.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -49,8 +49,8 @@ func (s store) get(ctx context.Context, userID, id int64) (*Highlight, error) {
 }
 
 func (s store) add(ctx context.Context, userID, bookID int64, h Highlight, now int64) (*Highlight, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO highlights (user_id, book_id, text, page_number, engine, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, userID, bookID, h.Text, h.PageNumber, h.Engine, now, now)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO highlights (user_id, book_id, text, page_number, engine, color, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, userID, bookID, h.Text, h.PageNumber, h.Engine, h.Color, now, now)
 	if err != nil {
 		return nil, err
 	}

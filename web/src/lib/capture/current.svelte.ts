@@ -3,6 +3,7 @@
 // come back and keep highlighting. Kept in memory, and in IndexedDB so a reload doesn't lose it.
 import type { BlockKind, PageDoc, Turn } from './doc'
 import type { Passage } from './types'
+import type { HighlightColor } from '../highlightColor'
 
 export type SaveState = 'saving' | 'saved' | 'error'
 
@@ -15,8 +16,9 @@ export type Lead = { text: string; from: string; kind: BlockKind }
 export type OpenPassage = Passage & { serverId?: number; state: SaveState; lead?: Lead }
 
 /** A passage carried over from the last page, until the reader says where it ends. What it has so
- * far is saved as highlight `serverId`, from `pages`. */
-export type Carry = Lead & { id: string; serverId?: number; pages: string }
+ * far is saved as highlight `serverId`, from `pages`, the last of them `last`. `offered`: the app
+ * thought it carries on, as its ink runs to the foot of the page; the reader didn't say so. */
+export type Carry = Lead & { id: string; serverId?: number; pages: string; color?: HighlightColor; last?: string; offered?: boolean }
 
 export type OpenPage = {
   bookId: number
@@ -30,6 +32,10 @@ export type OpenPage = {
   notice: string
   /** The passage that carries on to the next page: the next photo is that page. */
   continues?: string
+  /** `continues` is the app's guess, from a lifted highlight that runs to the foot of the page. */
+  offered?: boolean
+  /** Highlighter marks were looked for: how many were found, and how many the book had already. */
+  lift?: { found: number; had: number }
   carry?: Carry
 }
 

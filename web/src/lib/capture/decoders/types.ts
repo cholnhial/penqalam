@@ -11,6 +11,8 @@ export type DecodeInput = {
   turned: Turn
   /** Work out which way up the page is; false when the reader turned it by hand. */
   findUpright: boolean
+  /** Lift the reader's highlighter marks too. Only the AI reader can; the phone never tries. */
+  highlights?: boolean
 }
 
 export type Decoded = {

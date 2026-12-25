@@ -27,6 +27,7 @@
   --pen: #1F4FCC;   --qalam: #8A1C2E;  --on-accent: #FFFFFF;
   /* Captured-highlight palette: low saturation, behind serif quote text. */
   --hl-yellow: #F4E39C;
+  --hl-green: #C9E6B8; --hl-blue: #BFDDF2; --hl-pink: #F6C9D6; --hl-orange: #F8D0A6; --hl-purple: #DCCDF0;
   color-scheme: light;
 }
 .dark {
@@ -34,6 +35,7 @@
   --ink: #ECE8E1;   --ink-muted: #A0A0AB;
   --pen: #8DA6FF;   --qalam: #E27C8D;  --on-accent: #0F1115;
   --hl-yellow: #5B4D1D;
+  --hl-green: #2F5128; --hl-blue: #234A66; --hl-pink: #662F43; --hl-orange: #69401A; --hl-purple: #4A3769;
   color-scheme: dark;
 }
 
@@ -66,6 +68,11 @@
   --color-pen: var(--pen);
   --color-qalam: var(--qalam);
   --color-hl-yellow: var(--hl-yellow);
+  --color-hl-green: var(--hl-green);
+  --color-hl-blue: var(--hl-blue);
+  --color-hl-pink: var(--hl-pink);
+  --color-hl-orange: var(--hl-orange);
+  --color-hl-purple: var(--hl-purple);
   --color-on-accent: var(--on-accent);
 
   --color-background: var(--background);

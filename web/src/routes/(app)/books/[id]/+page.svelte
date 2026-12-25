@@ -24,6 +24,7 @@
   import { byline, deleteBook, details, getBook, type Book } from '$lib/books'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
   import { deleteHighlight, listHighlights, pagesLabel, updateHighlight, type Highlight } from '$lib/highlights'
+  import { highlightEdge, highlightName } from '$lib/highlightColor'
 
   let book = $state<Book | null>(null)
   let error = $state<{ notFound: boolean; message: string } | null>(null)
@@ -292,13 +293,15 @@
             <li
               id="h-{h.id}"
               class={[
-                'group scroll-mt-24 rounded-lg border border-l-4 border-l-hl-yellow bg-card py-3 pr-2 pl-4 transition-shadow duration-700',
+                'group scroll-mt-24 rounded-lg border border-l-4 bg-card py-3 pr-2 pl-4 transition-shadow duration-700',
+                highlightEdge(h.color),
                 flashed === h.id && 'ring-2 ring-primary',
               ]}
               data-testid="book-highlight"
             >
               <div class="flex items-start gap-2">
                 <div class="min-w-0 flex-1">
+                  {#if h.color}<span class="sr-only">{highlightName(h.color)}: </span>{/if}
                   <p class="font-serif text-lg leading-snug whitespace-pre-line">{h.text}</p>
                   {#if !h.pageNumber && h.location}
                     <p class="mt-1 text-sm text-muted-foreground">Location {h.location.toLocaleString('en')}</p>

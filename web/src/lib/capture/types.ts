@@ -1,3 +1,5 @@
+import type { HighlightColor } from '../highlightColor'
+
 // Shared shapes for Capture: words found by OCR, and the passages the user selects on the page.
 
 export type Box = { x0: number; y0: number; x1: number; y1: number }
@@ -28,4 +30,6 @@ export type Passage = {
   text: string
   /** The user changed the text by hand. */
   edited: boolean
+  /** The highlighter's colour, when it was lifted off the page. */
+  color?: HighlightColor
 }

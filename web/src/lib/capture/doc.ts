@@ -2,8 +2,9 @@
 // Mirrors internal/decode.Page on the server. Highlights are ranges of its tokens (words).
 import type { Word } from './types'
 import { tokens as ocrTokens } from './layout'
+import type { HighlightColor } from '../highlightColor'
 
-export type Run = { text: string; italic?: boolean; bold?: boolean; smallCaps?: boolean; sup?: boolean }
+export type Run = { text: string; italic?: boolean; bold?: boolean; smallCaps?: boolean; sup?: boolean; highlight?: HighlightColor }
 export type BlockKind = 'heading' | 'paragraph' | 'quote' | 'verse' | 'list' | 'footnote'
 export type Block = { kind: BlockKind; runs: Run[]; indent?: boolean; align?: 'left' | 'center' }
 export type Turn = 0 | 90 | 180 | 270
@@ -29,7 +30,7 @@ export type Piece = Omit<Run, 'text'> & { text: string }
 /** A word as shown, numbered across the page. `br`: it starts a new line (verse). */
 export type DocToken = { k: number; block: number; pieces: Piece[]; text: string; br?: boolean }
 
-const same = (a: Piece, b: Run) => !!a.italic === !!b.italic && !!a.bold === !!b.bold && !!a.smallCaps === !!b.smallCaps && !!a.sup === !!b.sup
+const same = (a: Piece, b: Run) => !!a.italic === !!b.italic && !!a.bold === !!b.bold && !!a.smallCaps === !!b.smallCaps && !!a.sup === !!b.sup && a.highlight === b.highlight
 
 /**
  * Splits each block's runs into words. A word can span runs (part italic, or a footnote marker
