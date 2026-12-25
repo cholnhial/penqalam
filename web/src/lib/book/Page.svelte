@@ -346,7 +346,7 @@
     width: 100%;
     align-items: baseline;
     gap: 1em;
-    padding: 0.36em 0;
+    padding: 0.26em 0;
     background: none;
     border: 0;
     font: inherit;

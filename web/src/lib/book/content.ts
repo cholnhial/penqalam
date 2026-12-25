@@ -4,6 +4,7 @@
 import captureHighlight from './shots/capture-highlight.webp'
 import scanCard from './shots/scan-card.webp'
 import captureRead from './shots/capture-read.webp'
+import captureLift from './shots/capture-lift.webp'
 import pageSearch from './shots/page-search.webp'
 import settingsReader from './shots/settings-reader.webp'
 
@@ -65,6 +66,17 @@ export const units: Unit[] = [
     art: { kind: 'shot', src: captureRead, alt: 'The top of a captured page in Penqalam: the book’s title, the note that the page was read in a few seconds, and the page number 135', tint: 'qalam' },
   },
   {
+    id: 'lift-highlights',
+    label: 'Lift your highlights',
+    kind: 'feature',
+    title: 'Already used a highlighter?',
+    body: [
+      'Some of your books were marked long before Penqalam. Turn on Lift highlights, photograph the page, and every marked passage is saved in its own colour, with its page number.',
+      'One that runs over the page? Photograph the next, and Penqalam joins the two into one.',
+    ],
+    art: { kind: 'shot', src: captureLift, alt: 'A captured page in Penqalam with three passages lifted from the paper, highlighted in green, yellow and pink', tint: 'yellow' },
+  },
+  {
     id: 'search-the-page',
     label: 'Search the page',
     kind: 'feature',
@@ -82,7 +94,7 @@ export const units: Unit[] = [
     title: 'Choose who reads your pages',
     body: [
       'Penqalam reads your pages for free: Claude Haiku reads each one in seconds, up to 30 a day, on credit we keep topped up, through providers that don’t keep or train on your pages.',
-      'Want more, or another model? Add your own OpenRouter key. Or let your phone read the page itself: private, but much less accurate.',
+      'Want more, or another model? Add your own OpenRouter key. Or let your phone read the page itself: private, but much less accurate, and it can’t lift highlighter marks.',
     ],
     art: { kind: 'shot', src: settingsReader, alt: 'Penqalam’s settings for reading pages: the free reader, recommended, with 30 pages a day; on your phone; and your own OpenRouter key, optional', tint: 'yellow' },
   },
