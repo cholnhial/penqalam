@@ -23,6 +23,7 @@ import (
 	"github.com/cholnhial/penqalam/internal/highlights"
 	"github.com/cholnhial/penqalam/internal/kindle"
 	"github.com/cholnhial/penqalam/internal/mail"
+	"github.com/cholnhial/penqalam/internal/review"
 	"github.com/cholnhial/penqalam/internal/secret"
 	"github.com/cholnhial/penqalam/internal/server"
 	"github.com/cholnhial/penqalam/internal/settings"
@@ -116,6 +117,8 @@ func main() {
 		log.Printf("community reader on: %s, %d pages a reader a day", decode.CommunityModel, decode.CommunityDailyPages)
 	}
 	go settingsSvc.RunCleanup(ctx, time.Hour)
+	reviewSvc := review.New(ctx, database, authSvc, settingsSvc)
+	go reviewSvc.RunCleanup(ctx, time.Hour)
 
 	port := getenv("PORT", "8080")
 	addr := net.JoinHostPort(os.Getenv("SERVER_ADDRESS"), port)
@@ -127,7 +130,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.New(static, version, authSvc, booksSvc, highlightsSvc, settingsSvc, kindleSvc),
+		Handler:           server.New(static, version, authSvc, booksSvc, highlightsSvc, settingsSvc, kindleSvc, reviewSvc),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Long enough to upload a page photo and wait for OpenRouter to read it (up to 55 s, inside
 		// nginx's 60 s proxy_read_timeout).
