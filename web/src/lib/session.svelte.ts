@@ -1,5 +1,6 @@
 import { redirect } from '@sveltejs/kit'
 import { api, ApiError } from './api'
+import { clearDraft } from './review'
 
 export type User = { email: string; emailVerified: boolean }
 
@@ -45,7 +46,8 @@ export async function deleteAccount(email: string) {
 async function forget() {
   session.user = null
   session.loaded = true
-  // The page open in Capture belongs to this reader.
+  // The answer being written in Review, and the page open in Capture, belong to this reader.
+  clearDraft()
   await import('./capture/current.svelte').then((m) => m.clearCurrent()).catch(() => {})
 }
 

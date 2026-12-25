@@ -108,6 +108,7 @@ type overview struct {
 	Ready     int     `json:"ready"` // questions in today's session now
 	DoneToday int     `json:"doneToday"`
 	Preparing bool    `json:"preparing"`
+	Failed    bool    `json:"failed"` // ideas couldn't be prepared a moment ago
 }
 
 func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +130,7 @@ func (s *Service) writeOverview(w http.ResponseWriter, r *http.Request, userID i
 		return
 	}
 	httpx.JSON(w, http.StatusOK, overview{Started: len(books) > 0, BookIDs: books,
-		Ready: len(today.Items), DoneToday: today.DoneToday, Preparing: preparing})
+		Ready: len(today.Items), DoneToday: today.DoneToday, Preparing: preparing, Failed: s.failed(userID)})
 }
 
 func (s *Service) handleBooks(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +139,10 @@ func (s *Service) handleBooks(w http.ResponseWriter, r *http.Request) {
 		BookIDs []int64 `json:"bookIds"`
 	}
 	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	if in.BookIDs == nil { // the whole list is replaced, so a missing one must not empty it
+		invalid(w, "Choose the books to review.")
 		return
 	}
 	added, err := s.store.setBooks(r.Context(), u.ID, in.BookIDs, s.now().Unix())
@@ -149,7 +154,7 @@ func (s *Service) handleBooks(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, "review: set books", err)
 		return
 	}
-	if len(in.BookIDs) > 0 {
+	if len(in.BookIDs) > 0 && !s.failed(u.ID) {
 		s.prepareSoon(u.ID, added)
 	}
 	s.writeOverview(w, r, u.ID)

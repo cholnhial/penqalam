@@ -55,6 +55,7 @@ type session struct {
 	Retry     []item `json:"retry"` // missed today, to try once more at the end
 	DoneToday int    `json:"doneToday"`
 	Preparing bool   `json:"preparing"`
+	Failed    bool   `json:"failed"` // ideas couldn't be prepared a moment ago
 }
 
 func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +67,7 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, "review: session", err)
 		return
 	}
-	out.Preparing = preparing
+	out.Preparing, out.Failed = preparing, s.failed(u.ID)
 	httpx.JSON(w, http.StatusOK, out)
 }
 

@@ -42,14 +42,18 @@ func (s *Service) preparing(userID int64) bool {
 	return s.busy[userID]
 }
 
+// failed: preparing failed a moment ago, and isn't tried again until failurePause is over.
+func (s *Service) failed(userID int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, failed := s.fail[userID]
+	return failed && s.now().Sub(at) < failurePause
+}
+
 // prepareIfNeeded prepares ideas in the background when few are waiting or a highlight was
 // edited, unless it failed a moment ago.
 func (s *Service) prepareIfNeeded(ctx context.Context, userID int64) {
-	s.mu.Lock()
-	at, failed := s.fail[userID]
-	skip := s.busy[userID] || failed && s.now().Sub(at) < failurePause
-	s.mu.Unlock()
-	if skip || s.paceOf(userID).calls >= dailyBatches {
+	if s.preparing(userID) || s.failed(userID) || s.paceOf(userID).calls >= dailyBatches {
 		return
 	}
 	list, err := s.store.passages(ctx, userID)

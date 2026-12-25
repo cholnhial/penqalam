@@ -1,0 +1,146 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  advance,
+  clearDraft,
+  currentItem,
+  libraryCard,
+  loadDraft,
+  progress,
+  saveDraft,
+  startRun,
+  toggleBook,
+  type Item,
+  type Overview,
+  type Session,
+} from './review'
+
+const item = (n: number): Item => ({
+  questionId: n,
+  ideaId: n * 10,
+  kind: 'recall',
+  question: `Question ${n}?`,
+  hint: '',
+  passage: `Passage ${n}`,
+  note: '',
+  pageNumber: '7',
+  book: { id: 1, title: 'Bees', authors: ['A. Writer'] },
+})
+const session = (o: Partial<Session> = {}): Session => ({ items: [], retry: [], doneToday: 0, preparing: false, failed: false, ...o })
+const overview = (o: Partial<Overview> = {}): Overview => ({ started: true, bookIds: [1], ready: 0, doneToday: 0, preparing: false, failed: false, ...o })
+const asked = (r: ReturnType<typeof startRun>) => currentItem(r)?.item.questionId
+
+describe('a session', () => {
+  it('asks each question, then ends', () => {
+    let r = startRun(session({ items: [item(1), item(2)] }))
+    expect([asked(r), progress(r)]).toEqual([1, '1 of 2'])
+    r = advance(r, { mark: 'got_it', dropped: false })
+    expect([asked(r), progress(r)]).toEqual([2, '2 of 2'])
+    r = advance(r, { mark: 'partly', dropped: false })
+    expect(currentItem(r)).toBeNull()
+    expect(progress(r)).toBe('')
+  })
+
+  it('carries on where the reader left off today', () => {
+    expect(progress(startRun(session({ items: [item(3), item(4), item(5)], doneToday: 2 })))).toBe('3 of 5')
+  })
+
+  it('counts another round from one', () => {
+    expect(progress(startRun(session({ items: [item(6)], doneToday: 5 }), true))).toBe('1 of 1')
+  })
+
+  it('asks missed ones once more at the end, after those missed earlier today', () => {
+    let r = startRun(session({ items: [item(1), item(2)], retry: [item(9)] }))
+    r = advance(r, { mark: 'missed', dropped: false })
+    expect(currentItem(r)).toMatchObject({ item: { questionId: 2 }, again: false })
+    r = advance(r, { mark: 'got_it', dropped: false })
+    expect(currentItem(r)).toMatchObject({ item: { questionId: 9 }, again: true })
+    expect(progress(r)).toBe('Once more')
+    r = advance(r, { mark: 'missed', dropped: false })
+    expect(asked(r)).toBe(1)
+    r = advance(r, { mark: 'missed', dropped: false }) // missed again: tomorrow, not now
+    expect(currentItem(r)).toBeNull()
+  })
+
+  it('does not ask again about an idea the reader stopped, or that is gone', () => {
+    let r = startRun(session({ items: [item(1), item(2)] }))
+    r = advance(r, { mark: 'missed', dropped: true })
+    r = advance(r, { mark: null, dropped: false })
+    expect(currentItem(r)).toBeNull()
+  })
+})
+
+describe('the card in the Library', () => {
+  it('invites, then counts, then rests', () => {
+    expect(libraryCard(overview({ started: false, bookIds: [] })).title).toBe('Remember what you read')
+    expect(libraryCard(overview({ ready: 5 }))).toEqual({ title: 'Today’s review', detail: '5 questions' })
+    expect(libraryCard(overview({ ready: 1, doneToday: 4 })).detail).toBe('1 question left')
+    expect(libraryCard(overview({ doneToday: 5 })).detail).toBe('Done for today')
+    expect(libraryCard(overview({ preparing: true })).detail).toBe('Getting your questions ready')
+    expect(libraryCard(overview()).detail).toBe('Nothing to review today')
+  })
+})
+
+describe('an unsent answer', () => {
+  let kept: Map<string, string>
+  beforeEach(() => {
+    kept = new Map()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => void kept.set(k, v),
+      removeItem: (k: string) => void kept.delete(k),
+    })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('comes back for its own question only', () => {
+    saveDraft(1, 'They dance', true)
+    expect(loadDraft(1)).toEqual({ text: 'They dance', hinted: true })
+    expect(loadDraft(2)).toEqual({ text: '', hinted: false })
+    clearDraft()
+    expect(loadDraft(1)).toEqual({ text: '', hinted: false })
+  })
+
+  it('remembers a hint before anything is written, and nothing when there is nothing', () => {
+    saveDraft(1, '', true)
+    expect(loadDraft(1).hinted).toBe(true)
+    saveDraft(1, '', false)
+    expect(kept.size).toBe(0)
+  })
+
+  it('is let go when it cannot be kept or read', () => {
+    kept.set('reviewDraft', '{broken')
+    expect(loadDraft(1)).toEqual({ text: '', hinted: false })
+    const blocked = () => {
+      throw new Error('blocked')
+    }
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, removeItem: blocked })
+    expect(loadDraft(1)).toEqual({ text: '', hinted: false })
+    expect(() => (saveDraft(1, 'x', false), clearDraft())).not.toThrow()
+  })
+})
+
+describe('putting a book in review', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  // The server: holds the set, and answers with it.
+  const server = (bookIds: number[]) => {
+    const puts: number[][] = []
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      if (init.method === 'PUT') puts.push((bookIds = JSON.parse(init.body as string).bookIds))
+      return new Response(JSON.stringify(overview({ started: bookIds.length > 0, bookIds })))
+    })
+    return puts
+  }
+
+  it('leaves the other books as they are', async () => {
+    const puts = server([1, 2])
+    expect((await toggleBook(3, true))?.bookIds).toEqual([1, 2, 3])
+    expect((await toggleBook(1, false))?.bookIds).toEqual([2, 3])
+    expect(puts).toEqual([[1, 2, 3], [2, 3]])
+  })
+
+  it('sends nothing before the reader has seen what is sent', async () => {
+    const puts = server([])
+    expect(await toggleBook(3, true)).toBeNull()
+    expect(puts).toEqual([])
+  })
+})

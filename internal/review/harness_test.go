@@ -229,7 +229,7 @@ func (h *harness) highlight(c *http.Cookie, book int, text string) int {
 // review puts the books in review and waits for their ideas.
 func (h *harness) review(c *http.Cookie, books ...int) resp {
 	h.t.Helper()
-	r := h.do("PUT", "/api/review/books", map[string]any{"bookIds": books}, c)
+	r := h.do("PUT", "/api/review/books", map[string]any{"bookIds": append([]int{}, books...)}, c)
 	expect(h.t, r, 200, "")
 	h.svc.jobs.Wait()
 	return r
