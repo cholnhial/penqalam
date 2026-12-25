@@ -166,7 +166,7 @@ func (s *Service) communityView(ctx context.Context, userID int64) communityView
 
 // readCommunity reads the page with the community key, when the reader has pages left today
 // and the key has credit. Every read that reaches OpenRouter counts, as a failed one costs too.
-func (s *Service) readCommunity(ctx context.Context, userID int64, img []byte) (*decode.Page, error) {
+func (s *Service) readCommunity(ctx context.Context, userID int64, img []byte, highlights bool) (*decode.Page, error) {
 	c := s.community
 	if !c.hasCredit(ctx) {
 		return nil, errCommunityEmpty
@@ -180,7 +180,7 @@ func (s *Service) readCommunity(ctx context.Context, userID int64, img []byte) (
 	}
 	dec := s.decoders["openrouter"]
 	start := s.now()
-	page, err := dec.Decode(ctx, img, decode.Options{Key: c.key, Model: c.model})
+	page, err := dec.Decode(ctx, img, decode.Options{Key: c.key, Model: c.model, Highlights: highlights})
 	took := time.Since(start).Round(100 * time.Millisecond)
 	if err != nil {
 		_, code, _ := explainCommunity(err)

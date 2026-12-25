@@ -31,44 +31,89 @@ If no printed text can be read, return no blocks.
 
 rotation: how many degrees the photo must be turned clockwise for the text to be upright (0, 90, 180 or 270).`
 
-// schema is the strict JSON schema the model answers in.
-var schema = map[string]any{
-	"type":                 "object",
-	"additionalProperties": false,
-	"required":             []string{"running_head", "page_number", "rotation", "blocks"},
-	"properties": map[string]any{
-		"running_head": map[string]any{"type": []string{"string", "null"}},
-		"page_number":  map[string]any{"type": []string{"string", "null"}},
-		"rotation":     map[string]any{"type": "integer", "enum": []int{0, 90, 180, 270}},
-		"blocks": map[string]any{
-			"type": "array",
-			"items": map[string]any{
-				"type":                 "object",
-				"additionalProperties": false,
-				"required":             []string{"kind", "align", "indent", "runs"},
-				"properties": map[string]any{
-					"kind":   map[string]any{"type": "string", "enum": Kinds},
-					"align":  map[string]any{"type": "string", "enum": []string{"left", "center"}},
-					"indent": map[string]any{"type": "boolean"},
-					"runs": map[string]any{
-						"type": "array",
-						"items": map[string]any{
-							"type":                 "object",
-							"additionalProperties": false,
-							"required":             []string{"text", "italic", "bold", "small_caps", "sup"},
-							"properties": map[string]any{
-								"text":       map[string]any{"type": "string"},
-								"italic":     map[string]any{"type": "boolean"},
-								"bold":       map[string]any{"type": "boolean"},
-								"small_caps": map[string]any{"type": "boolean"},
-								"sup":        map[string]any{"type": "boolean"},
+// HighlightPromptVersion changes whenever HighlightPrompt's own rules do.
+const HighlightPromptVersion = 1
+
+// HighlightPrompt is Prompt, and also reports the reader's highlighter marks: each run of text says
+// which colour of ink is behind it. The marks are on the runs, not in a list of their own, so a
+// highlight is always an exact stretch of the page's words.
+const HighlightPrompt = Prompt + `
+
+The reader has marked passages of this book with highlighter pens. As well as transcribing the page, report those marks. The words under them are transcribed as normal; the mark goes in the run's highlight field: the colour of the highlighter ink behind the run's words, or none.
+
+- Start a new run exactly where highlighter ink starts, stops or changes colour, even in the middle of a sentence, so that every run is either wholly highlighted in one colour or not highlighted at all.
+- Find every highlight on the page. There may be several, in different colours, and some may be faint.
+- Follow each highlight along all of its lines, to its last word. It can cross from one line, paragraph or block to the next, start at the very first word of the page (carried on from the page before) or run to the very last word (carrying on to the next page). Look closely at the first and last lines.
+- Mark whole words. Where a stroke starts or stops a little inside or outside a word, decide by whether most of the word is covered. Punctuation goes with the word it touches.
+- Mark only words with highlighter ink printed over them on this side of the paper. These are not highlights: ink showing through from the other side, specks and smudges rubbed off the facing page, shadows, stains, yellowed paper, coloured light, marks on the facing page, and pen or pencil underlines, circles and notes. When you can't tell whether a word is highlighted, use none.
+- Never choose a passage because it seems important. Only the ink counts. A page with no highlighter ink has highlight none on every run.
+- If the last word of the page is broken by a hyphen and carries on to the next page, keep it as printed, with its hyphen ("sci-").`
+
+// Colours a highlight can have. NoHighlight is the model's word for a run without one.
+const NoHighlight = "none"
+
+var Colours = []string{"yellow", "green", "blue", "pink", "orange", "purple"}
+
+// pageSchema is the strict JSON schema the model answers in. With highlights, every run also says
+// which highlighter colour it's marked in.
+func pageSchema(highlights bool) map[string]any {
+	run := map[string]any{
+		"text":       map[string]any{"type": "string"},
+		"italic":     map[string]any{"type": "boolean"},
+		"bold":       map[string]any{"type": "boolean"},
+		"small_caps": map[string]any{"type": "boolean"},
+		"sup":        map[string]any{"type": "boolean"},
+	}
+	required := []string{"text", "italic", "bold", "small_caps", "sup"}
+	if highlights {
+		run["highlight"] = map[string]any{"type": "string", "enum": append([]string{NoHighlight}, Colours...)}
+		required = append(required, "highlight")
+	}
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"running_head", "page_number", "rotation", "blocks"},
+		"properties": map[string]any{
+			"running_head": map[string]any{"type": []string{"string", "null"}},
+			"page_number":  map[string]any{"type": []string{"string", "null"}},
+			"rotation":     map[string]any{"type": "integer", "enum": []int{0, 90, 180, 270}},
+			"blocks": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required":             []string{"kind", "align", "indent", "runs"},
+					"properties": map[string]any{
+						"kind":   map[string]any{"type": "string", "enum": Kinds},
+						"align":  map[string]any{"type": "string", "enum": []string{"left", "center"}},
+						"indent": map[string]any{"type": "boolean"},
+						"runs": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type":                 "object",
+								"additionalProperties": false,
+								"required":             required,
+								"properties":           run,
 							},
 						},
 					},
 				},
 			},
 		},
-	},
+	}
+}
+
+// highlightColour is the model's colour as kept: "" for none, and yellow for a colour not offered.
+func highlightColour(c string) string {
+	c = strings.ToLower(strings.TrimSpace(c))
+	switch {
+	case c == "" || c == NoHighlight:
+		return ""
+	case slices.Contains(Colours, c):
+		return c
+	default:
+		return "yellow"
+	}
 }
 
 // modelPage is the model's answer, in the schema's names.
@@ -86,6 +131,7 @@ type modelPage struct {
 			Bold      bool   `json:"bold"`
 			SmallCaps bool   `json:"small_caps"`
 			Sup       bool   `json:"sup"`
+			Highlight string `json:"highlight"` // only when asked for
 		} `json:"runs"`
 	} `json:"blocks"`
 }
@@ -120,7 +166,7 @@ func (mp *modelPage) page(model string) *Page {
 			}
 			text = curl(text, prev)
 			prev, _ = utf8.DecodeLastRuneInString(text)
-			blk.Runs = append(blk.Runs, Run{Text: text, Italic: r.Italic, Bold: r.Bold, SmallCaps: r.SmallCaps, Sup: r.Sup})
+			blk.Runs = append(blk.Runs, Run{Text: text, Italic: r.Italic, Bold: r.Bold, SmallCaps: r.SmallCaps, Sup: r.Sup, Highlight: highlightColour(r.Highlight)})
 		}
 		if len(blk.Runs) == 0 {
 			continue

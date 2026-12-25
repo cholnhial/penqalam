@@ -253,3 +253,32 @@ type failingBalance struct{}
 func (failingBalance) Balance(context.Context, string) (float64, error) {
 	return 0, decode.ErrTimeout
 }
+
+// Asking for highlights reaches the model whichever key reads the page, and only when asked.
+func TestDecodeAsksForHighlights(t *testing.T) {
+	last := func(h *harness) string {
+		h.ai.mu.Lock()
+		defer h.ai.mu.Unlock()
+		msgs := h.ai.requests[len(h.ai.requests)-1]["messages"].([]any)
+		return msgs[0].(map[string]any)["content"].(string)
+	}
+	lift := map[string]any{"image": photo(jpeg)["image"], "highlights": true}
+
+	free, _ := newCommunityHarness(t)
+	own := newHarness(t)
+	for name, h := range map[string]*harness{"community": free, "own": own} {
+		c := h.signIn("a@example.com")
+		if name == "own" {
+			expect(t, h.do("PUT", "/api/settings/decoding", map[string]string{"key": goodKey}, c), 200, "")
+		}
+		r := h.do("POST", "/api/decode", lift, c)
+		expect(t, r, 200, "")
+		if r.body["source"] != name || last(h) != decode.HighlightPrompt {
+			t.Fatalf("%s: highlights not asked for (%v)", name, r.body["source"])
+		}
+		expect(t, h.do("POST", "/api/decode", photo(jpeg), c), 200, "")
+		if last(h) != decode.Prompt {
+			t.Fatalf("%s: a plain read changed", name)
+		}
+	}
+}

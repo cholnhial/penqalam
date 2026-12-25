@@ -76,16 +76,20 @@ func (o *OpenRouter) Decode(ctx context.Context, jpeg []byte, opts Options) (*Pa
 	if model == "" {
 		model = DefaultModel
 	}
+	prompt, ask := Prompt, "Transcribe this page."
+	if opts.Highlights {
+		prompt, ask = HighlightPrompt, "Transcribe this page and report its highlighter marks."
+	}
 	body := map[string]any{
 		"model": model,
 		"messages": []any{
-			map[string]any{"role": "system", "content": Prompt},
+			map[string]any{"role": "system", "content": prompt},
 			map[string]any{"role": "user", "content": []any{
-				map[string]any{"type": "text", "text": "Transcribe this page."},
+				map[string]any{"type": "text", "text": ask},
 				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)}},
 			}},
 		},
-		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "page", "strict": true, "schema": schema}},
+		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "page", "strict": true, "schema": pageSchema(opts.Highlights)}},
 		// Never a provider that keeps or trains on the page, and only those that honour the schema.
 		"provider":   map[string]any{"data_collection": "deny", "require_parameters": true},
 		"reasoning":  map[string]any{"effort": "low"}, // reading a page needs little

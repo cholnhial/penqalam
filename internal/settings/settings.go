@@ -318,6 +318,8 @@ func (s *Service) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 
 type decodeRequest struct {
 	Image string `json:"image"` // base64 JPEG
+	// Highlights: also lift the reader's highlighter marks off the page.
+	Highlights bool `json:"highlights"`
 }
 
 // handleDecode reads a page photo: with the community key first (unless the reader chose the
@@ -350,7 +352,7 @@ func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
 	}
 	var why error // why the community key didn't read the page
 	if s.community != nil && row.orDefault().decoder != Device {
-		page, err := s.readCommunity(r.Context(), u.ID, img)
+		page, err := s.readCommunity(r.Context(), u.ID, img, in.Highlights)
 		if err == nil {
 			httpx.JSON(w, http.StatusOK, page)
 			return
@@ -376,7 +378,7 @@ func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
 		dec = s.decoders[row.decoder]
 	}
 	start := s.now()
-	page, err := dec.Decode(r.Context(), img, decode.Options{Key: key, Model: row.orDefault().model})
+	page, err := dec.Decode(r.Context(), img, decode.Options{Key: key, Model: row.orDefault().model, Highlights: in.Highlights})
 	took := time.Since(start).Round(100 * time.Millisecond)
 	if err != nil {
 		status, code, msg := explain(err)

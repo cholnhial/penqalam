@@ -51,12 +51,16 @@ type Run struct {
 	Bold      bool   `json:"bold,omitempty"`
 	SmallCaps bool   `json:"smallCaps,omitempty"`
 	Sup       bool   `json:"sup,omitempty"`
+	// Highlight is the colour of the highlighter ink over it (Colours), when asked for.
+	Highlight string `json:"highlight,omitempty"`
 }
 
 // Options for one decode.
 type Options struct {
 	Key   string // the reader's own API key
 	Model string
+	// Highlights: also report the reader's highlighter marks (HighlightPrompt).
+	Highlights bool
 }
 
 // Decoder reads a page photo (JPEG bytes).
@@ -85,7 +89,7 @@ type Registry map[string]Decoder
 
 func (r Registry) Add(d Decoder) { r[d.Name()] = d }
 
-// Markdown is the page as Markdown-like text: *italic*, **bold**, ^sup^, and blocks separated
+// Markdown is the page as Markdown-like text: *italic*, **bold**, ^sup^, ==yellow:highlighted==, and blocks separated
 // by blank lines (quotations start with "> "). For logs, tests and comparisons.
 func Markdown(p *Page) string {
 	var b []byte
@@ -111,6 +115,9 @@ func Markdown(p *Page) string {
 			}
 			if r.Bold {
 				t = "**" + t + "**"
+			}
+			if r.Highlight != "" {
+				t = "==" + r.Highlight + ":" + t + "=="
 			}
 			b = append(b, t...)
 		}

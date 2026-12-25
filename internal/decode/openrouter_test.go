@@ -259,3 +259,49 @@ func TestBalance(t *testing.T) {
 		t.Fatalf("wrong key: %v", err)
 	}
 }
+
+func TestDecodeHighlights(t *testing.T) {
+	const marked = `{"running_head":null,"page_number":"135","rotation":0,"blocks":[{"kind":"paragraph","align":"left","indent":false,"runs":[` +
+		`{"text":"in scripture. ","italic":false,"bold":false,"small_caps":false,"sup":false,"highlight":"none"},` +
+		`{"text":"There's nothing","italic":false,"bold":false,"small_caps":false,"sup":false,"highlight":"green"},` +
+		`{"text":" about them.","italic":false,"bold":false,"small_caps":false,"sup":false,"highlight":"chartreuse"}]}]}`
+	o, bodies, _ := fake(t, func(w http.ResponseWriter, _ map[string]any) { io.WriteString(w, completion(marked, "stop")) })
+	runOf := func(body map[string]any) map[string]any {
+		s := body["response_format"].(map[string]any)["json_schema"].(map[string]any)["schema"].(map[string]any)
+		for _, k := range []string{"blocks", "runs"} {
+			s = s["properties"].(map[string]any)[k].(map[string]any)["items"].(map[string]any)
+		}
+		return s
+	}
+	system := func(body map[string]any) string {
+		return body["messages"].([]any)[0].(map[string]any)["content"].(string)
+	}
+
+	p, err := o.Decode(context.Background(), []byte{0xff, 0xd8}, Options{Key: "k", Highlights: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if system((*bodies)[0]) != HighlightPrompt {
+		t.Fatal("highlight prompt not sent")
+	}
+	run := runOf((*bodies)[0])
+	if run["properties"].(map[string]any)["highlight"] == nil || !slices.Contains(run["required"].([]any), any("highlight")) {
+		t.Fatalf("schema: %v", run)
+	}
+	r := p.Blocks[0].Runs
+	if len(r) != 3 || r[0].Highlight != "" || r[1].Highlight != "green" || r[2].Highlight != "yellow" {
+		t.Fatalf("runs: %+v", r)
+	}
+	if got, want := Markdown(p), "in scripture. ==green:There’s nothing====yellow: about them.=="; got != want {
+		t.Fatalf("markdown %q", got)
+	}
+
+	// Without highlights, the request is the plain one.
+	if _, err := o.Decode(context.Background(), []byte{0xff, 0xd8}, Options{Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	run = runOf((*bodies)[1])
+	if system((*bodies)[1]) != Prompt || run["properties"].(map[string]any)["highlight"] != nil || len(run["required"].([]any)) != 5 {
+		t.Fatalf("plain request changed: %v", run)
+	}
+}
