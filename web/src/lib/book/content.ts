@@ -127,7 +127,7 @@ export const units: Unit[] = [
     title: 'Free here, or yours to run',
     body: [
       'Penqalam is free on penqalam.com. No ads, no trackers, no premium tier.',
-      'It’s also open source under the AGPL-3.0 licence: one small Go program and a database file. Run it on your own server and your highlights never leave it.',
+      'It’s also open source under the AGPL-3.0 licence: one small Go program and a database file. Run it on your own server and your highlights stay there, unless you use Review, which sends them to the AI that asks about them.',
     ],
     link: { href: repo, text: 'Read the code on GitHub' },
     art: { kind: 'icons', icons: ['house', 'server'], alt: 'A house and a small server, drawn in ink', tint: 'pen' },
@@ -149,20 +149,21 @@ export const units: Unit[] = [
     kind: 'legal',
     title: 'How your data is used',
     icon: 'shield',
-    updated: 'Last updated 24 December 2026',
+    updated: 'Last updated 25 December 2026',
     columns: [
       [
         {
           heading: 'What we keep',
           text: [
-            'Your email address and a one-way hash of your password (argon2id). The books you add, your highlights, notes and page numbers, how you’ve chosen to read pages, and a count of today’s free pages.',
+            'Your email address and a one-way hash of your password (argon2id). The books you add, your highlights, notes and page numbers, how you’ve chosen to read pages, and counts of what you’ve used of the free AI today.',
+            'If you use Review: the books you chose, the ideas and questions made from your highlights, how well you remembered each one and when, and your time zone.',
             'If you add an OpenRouter key, it’s stored encrypted, and only its last four characters are ever shown.',
           ],
         },
         {
           heading: 'What we don’t',
           text: [
-            'Photos of your pages, or the text read from them: they’re read, never stored. There are no analytics, ads or trackers, and the only cookie is the one that keeps you signed in.',
+            'Photos of your pages, or the text read from them: they’re read, never stored. The answers you write in Review: they’re marked, never stored. There are no analytics, ads or trackers, and the only cookie is the one that keeps you signed in.',
           ],
         },
       ],
@@ -171,6 +172,7 @@ export const units: Unit[] = [
           heading: 'Who else is involved',
           text: [
             'Unless you choose your phone, each page you photograph goes through penqalam.com to OpenRouter and the model’s provider to be read, on our free credit or your own key. Only providers that don’t keep or train on pages are used, and we don’t store or log the page.',
+            'Review is off until you choose books for it. Then the highlights and notes in those books, and the answers you write, go the same way, so the AI can write the questions and mark your answers.',
             'Book searches go to Open Library and Google Books through our server, with only the title or ISBN. Mailjet sends our emails. Linode (Akamai) hosts the server. For Kindle imports you sign in to Amazon on your phone; we never get your password or session.',
           ],
         },

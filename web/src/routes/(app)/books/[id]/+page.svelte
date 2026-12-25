@@ -12,6 +12,7 @@
   import Copy from '@lucide/svelte/icons/copy'
   import Check from '@lucide/svelte/icons/check'
   import NotebookPen from '@lucide/svelte/icons/notebook-pen'
+  import Brain from '@lucide/svelte/icons/brain'
   import FileText from '@lucide/svelte/icons/file-text'
   import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet'
   import BookCover from '$lib/components/BookCover.svelte'
@@ -24,6 +25,7 @@
   import { byline, deleteBook, details, getBook, type Book } from '$lib/books'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
   import { deleteHighlight, listHighlights, pagesLabel, updateHighlight, type Highlight } from '$lib/highlights'
+  import { getReview, toggleBook } from '$lib/review'
   import { highlightEdge, highlightName } from '$lib/highlightColor'
 
   let book = $state<Book | null>(null)
@@ -74,6 +76,35 @@
     return out
   })
   const count = $derived(hls ? hls.length : (book?.highlightCount ?? 0))
+
+  // Whether the book is in review; null until known, and when it can't be.
+  let inReview = $state<boolean | null>(null)
+  let togglingReview = $state(false)
+  $effect(() => {
+    const want = id
+    inReview = null
+    if (!Number.isInteger(want) || want <= 0) return
+    getReview().then(
+      (r) => want === id && (inReview = r.bookIds.includes(want)),
+      () => {},
+    )
+  })
+  async function toggleReview(on: boolean) {
+    if (!book || togglingReview) return
+    const b = book
+    togglingReview = true
+    try {
+      const r = await toggleBook(b.id, on)
+      // The first time, the reader is told what goes to the AI before anything does.
+      if (!r) return void (await goto(`/review?choose=${b.id}`))
+      if (b.id === id) inReview = r.bookIds.includes(b.id)
+      toast(on ? `You’ll be asked about "${b.title}".` : `"${b.title}" is out of your review.`)
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      togglingReview = false
+    }
+  }
 
   let copied = $state<number | null>(null)
   async function copy(h: Highlight) {
@@ -199,6 +230,11 @@
         <DropdownMenu.Item onSelect={refresh} disabled={refreshing.has(book.id)}>
           <RefreshCw class="size-4" /> Refresh book info
         </DropdownMenu.Item>
+        {#if inReview !== null && (count || inReview)}
+          <DropdownMenu.CheckboxItem bind:checked={() => inReview === true, (on) => toggleReview(on)} disabled={togglingReview} closeOnSelect>
+            <Brain class="size-4" /> Review this book
+          </DropdownMenu.CheckboxItem>
+        {/if}
         <DropdownMenu.Separator />
         {#each [{ format: 'md', label: 'Export as Markdown', icon: FileText }, { format: 'csv', label: 'Export as CSV', icon: FileSpreadsheet }] as x (x.format)}
           <!-- A plain download link: the server names the file and sends it as an attachment. -->

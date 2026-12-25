@@ -1,11 +1,12 @@
 <script lang="ts">
   // Navigation from ui.md: on phones a bottom bar (Library, Capture in the middle, Search) with
   // Settings behind the gear in the Library header; on desktop a slim icon rail (Library,
-  // Search, Settings) beside a centred reading column.
+  // Review, Search, Settings) beside a centred reading column.
   import type { Snippet } from 'svelte'
   import { page } from '$app/state'
   import LibraryBig from '@lucide/svelte/icons/library-big'
   import Camera from '@lucide/svelte/icons/camera'
+  import Brain from '@lucide/svelte/icons/brain'
   import Search from '@lucide/svelte/icons/search'
   import Settings from '@lucide/svelte/icons/settings'
   import Logo from './Logo.svelte'
@@ -26,6 +27,7 @@
   </a>
   {#each [
     { href: '/library', label: 'Library', icon: LibraryBig },
+    { href: '/review', label: 'Review', icon: Brain },
     { href: '/search', label: 'Search', icon: Search },
   ] as item (item.href)}
     <a

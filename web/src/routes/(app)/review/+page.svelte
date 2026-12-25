@@ -1,0 +1,179 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte'
+  import { page } from '$app/state'
+  import { afterNavigate, replaceState } from '$app/navigation'
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+  import LoaderCircle from '@lucide/svelte/icons/loader-circle'
+  import ReviewBooks from '$lib/components/ReviewBooks.svelte'
+  import ReviewQuestion from '$lib/components/ReviewQuestion.svelte'
+  import { Button } from '$lib/components/ui/button'
+  import { Skeleton } from '$lib/components/ui/skeleton'
+  import { errorMessage } from '$lib/api'
+  import { listBooks, type Book } from '$lib/books'
+  import {
+    advance,
+    currentItem,
+    getReview,
+    getSession,
+    progress,
+    sendTimeZone,
+    startRun,
+    type Mark,
+    type Overview,
+    type Run,
+    type Session,
+  } from '$lib/review'
+
+  type View =
+    | { kind: 'loading' }
+    | { kind: 'error'; message: string }
+    | { kind: 'choose'; books: Book[]; review: Overview; suggested: number | null }
+    | { kind: 'preparing' }
+    | { kind: 'asking' }
+    | { kind: 'end'; done: boolean; failed: boolean; more: Session | null }
+  let view = $state<View>({ kind: 'loading' })
+  let run = $state<Run>({ items: [], retry: [], at: 1, total: 0 })
+  const now = $derived(currentItem(run))
+
+  // Each load replaces the last, and none outlives the page.
+  let load = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onDestroy(() => {
+    load++
+    clearTimeout(timer)
+  })
+  async function attempt(fn: (mine: () => boolean) => Promise<void>) {
+    const n = ++load
+    clearTimeout(timer)
+    const mine = () => n === load
+    try {
+      await fn(mine)
+    } catch (e) {
+      if (mine()) view = { kind: 'error', message: errorMessage(e) }
+    }
+  }
+
+  onMount(() => {
+    const want = page.url.searchParams.get('choose')
+    if (want === null) start()
+    else choose(Number(want) || null)
+  })
+  // Once the router is ready: on a direct load it isn't yet when the page mounts.
+  afterNavigate(() => {
+    if (page.url.search) replaceState('/review', {})
+  })
+
+  const start = () =>
+    attempt(async (mine) => {
+      view = { kind: 'loading' }
+      const review = await getReview()
+      if (!mine()) return
+      if (!review.started) return choose()
+      await today(mine)
+    })
+
+  const choose = (suggested: number | null = null) =>
+    attempt(async (mine) => {
+      view = { kind: 'loading' }
+      const [review, { books }] = await Promise.all([getReview(), listBooks()])
+      if (mine()) view = { kind: 'choose', books, review, suggested }
+    })
+
+  const chosen = (review: Overview) => (review.started ? attempt(async (mine) => ((view = { kind: 'loading' }), today(mine))) : choose())
+
+  async function today(mine: () => boolean) {
+    // Today is the reader's day. Without it the server uses the last zone it heard, or UTC.
+    await sendTimeZone().catch(() => {})
+    if (mine()) await look(mine)
+  }
+
+  async function look(mine: () => boolean) {
+    const s = await getSession()
+    if (!mine()) return
+    if (s.items.length || s.retry.length) begin(s)
+    else if (s.preparing && !s.doneToday) {
+      view = { kind: 'preparing' }
+      timer = setTimeout(() => attempt(look), 2000)
+    } else await end(mine, s.doneToday > 0, s.failed)
+  }
+
+  function begin(s: Session, more = false) {
+    run = startRun(s, more)
+    view = { kind: 'asking' }
+    scrollTo({ top: 0 })
+  }
+
+  async function end(mine: () => boolean, done: boolean, failed = false) {
+    // Offer more only when there is more: new ideas are limited to a few a day.
+    const more = done ? await getSession(true).catch(() => null) : null
+    if (mine()) view = { kind: 'end', done, failed, more: more?.items.length ? more : null }
+  }
+
+  function next(o: { mark: Mark | null; dropped: boolean }) {
+    run = advance(run, o)
+    if (currentItem(run)) return scrollTo({ top: 0 })
+    // More may be ready by now: ideas are prepared a book at a time, and the first ones don't wait.
+    attempt(async (mine) => {
+      view = { kind: 'loading' }
+      await look(mine)
+    })
+  }
+</script>
+
+<svelte:head><title>Review · Penqalam</title></svelte:head>
+
+<div class="flex min-h-11 items-center justify-between">
+  <Button href="/library" variant="ghost" class="-ml-3 h-11 gap-2 px-3 text-muted-foreground">
+    <ArrowLeft class="size-4" /> Library
+  </Button>
+  {#if view.kind === 'asking'}
+    <p class="text-sm text-muted-foreground tabular-nums" data-testid="progress">{progress(run)}</p>
+  {/if}
+</div>
+
+{#if view.kind === 'loading'}
+  <div class="mt-4 grid gap-3" aria-label="Loading your review">
+    <Skeleton class="h-4 w-1/2" /><Skeleton class="h-8 w-full" /><Skeleton class="h-28 w-full" />
+  </div>
+{:else if view.kind === 'error'}
+  <div class="mt-8">
+    <p class="text-destructive" role="alert">{view.message}</p>
+    <Button variant="outline" class="mt-4 h-11 px-5" onclick={start}>Try again</Button>
+  </div>
+{:else if view.kind === 'choose'}
+  <ReviewBooks books={view.books} review={view.review} suggested={view.suggested} onsaved={chosen} oncancel={start} />
+{:else if view.kind === 'preparing'}
+  <div class="mt-16 text-center" role="status">
+    <LoaderCircle class="mx-auto size-7 animate-spin text-primary" />
+    <h1 class="mt-6 font-serif text-2xl font-medium">Getting your questions ready</h1>
+    <p class="mx-auto mt-2 max-w-sm text-muted-foreground">Choosing ideas worth remembering from your highlights. The first time takes a little longer.</p>
+  </div>
+{:else if view.kind === 'asking' && now}
+  <h1 class="sr-only">Today’s review</h1>
+  <div class="mt-4">
+    {#key `${now.item.questionId} ${now.again}`}
+      <ReviewQuestion item={now.item} again={now.again} onnext={next} />
+    {/key}
+  </div>
+{:else if view.kind === 'end'}
+  {@const more = view.more}
+  <div class="mx-auto mt-16 max-w-sm text-center">
+    {#if view.done}
+      <h1 class="font-serif text-3xl font-semibold">Done for today</h1>
+      <p class="mt-2 text-muted-foreground">Each idea comes back when it starts to fade.</p>
+    {:else if view.failed}
+      <h1 class="font-serif text-2xl font-medium">Your questions couldn’t be made</h1>
+      <p class="mt-2 text-muted-foreground">The AI isn’t available right now. Penqalam tries again when you come back in ten minutes or so.</p>
+    {:else}
+      <h1 class="font-serif text-2xl font-medium">Nothing to review today</h1>
+      <p class="mt-2 text-muted-foreground">Ideas come back when they start to fade. New highlights in your review books join by themselves.</p>
+    {/if}
+    <div class="mt-6 flex flex-wrap justify-center gap-2">
+      <Button href="/library" class="h-11 px-5 text-base">Back to Library</Button>
+      {#if more}
+        <Button variant="outline" class="h-11 px-5 text-base" onclick={() => begin(more, true)}>{more.items.length} more</Button>
+      {/if}
+      <Button variant="ghost" class="h-11 px-4 text-base text-muted-foreground" onclick={() => choose()}>Choose books</Button>
+    </div>
+  </div>
+{/if}

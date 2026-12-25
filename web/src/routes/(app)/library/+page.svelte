@@ -6,6 +6,7 @@
   import Settings from '@lucide/svelte/icons/settings'
   import LayoutGrid from '@lucide/svelte/icons/layout-grid'
   import List from '@lucide/svelte/icons/list'
+  import Brain from '@lucide/svelte/icons/brain'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import EmptyState from '$lib/components/EmptyState.svelte'
   import BookCover from '$lib/components/BookCover.svelte'
@@ -15,11 +16,15 @@
   import { errorMessage } from '$lib/api'
   import { byline, listBooks, type Book } from '$lib/books'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
+  import { getReview, libraryCard, type Overview } from '$lib/review'
 
   let books = $state<Book[] | null>(null)
   let current = $state<Book | null>(null)
   let error = $state('')
   let adding = $state(false)
+  // Offered once there is something to remember.
+  let review = $state<Overview | null>(null)
+  const reviewCard = $derived(review && (review.started || books?.some((b) => b.highlightCount > 0)) ? libraryCard(review) : null)
 
   // Cards or list; remembered on this device.
   let view = $state<'cards' | 'list'>('cards')
@@ -35,6 +40,10 @@
       adding = true
       replaceState('/library', {})
     }
+    getReview().then(
+      (r) => (review = r),
+      () => {}, // the shelf matters more; the card just isn't there
+    )
     try {
       const r = await listBooks()
       books = r.books
@@ -80,10 +89,20 @@
     </Button>
   </EmptyState>
 {:else}
+  {#if reviewCard}
+    <a href="/review" class="mt-6 flex items-center gap-4 rounded-xl border bg-card p-3 pr-4 transition-colors hover:bg-muted" data-testid="review-card">
+      <span class="grid size-11 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Brain class="size-5" /></span>
+      <span class="grid min-w-0 flex-1">
+        <span class="font-serif text-lg font-medium">{reviewCard.title}</span>
+        <span class="text-sm text-muted-foreground">{reviewCard.detail}</span>
+      </span>
+      <ChevronRight class="size-5 shrink-0 text-muted-foreground" />
+    </a>
+  {/if}
   {#if current}
     <a
       href="/books/{current.id}"
-      class="mt-6 flex items-center gap-4 rounded-xl border bg-card p-3 pr-4 transition-colors hover:bg-muted"
+      class="{reviewCard ? 'mt-3' : 'mt-6'} flex items-center gap-4 rounded-xl border bg-card p-3 pr-4 transition-colors hover:bg-muted"
     >
       <BookCover book={current} size="S" class="w-11 shrink-0" loading={refreshing.has(current.id)} />
       <span class="grid min-w-0 flex-1">
