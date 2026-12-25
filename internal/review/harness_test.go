@@ -64,7 +64,7 @@ func (f *fakeAI) Ask(ctx context.Context, _ int64, q decode.Question) (*decode.A
 		for _, p := range in.Passages {
 			words := strings.Fields(p.Text)
 			items = append(items, map[string]any{"n": p.N, "keep": !strings.Contains(p.Text, "fragment"),
-				"idea": "Idea: " + p.Text[:min(len(p.Text), 40)], "points": []string{"a point"}, "hide": []string{words[0]}, "question": "What about " + p.Text[:min(len(p.Text), 40)] + "?"})
+				"idea": "Idea: " + p.Text[:min(len(p.Text), 40)], "points": []string{"a point"}, "words_to_hide": []string{words[0]}, "question": "What about " + p.Text[:min(len(p.Text), 40)] + "?"})
 		}
 		b, _ := json.Marshal(map[string]any{"items": items})
 		return &decode.Answer{Content: string(b)}, nil

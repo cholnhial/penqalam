@@ -95,7 +95,7 @@ func TestUnknownNumbersIgnored(t *testing.T) {
 	b := h.book(c, "Bees", "Bees dance to share directions", "Drones do no work")
 	h.ai.set(func(f *fakeAI) {
 		f.reply = func(decode.Question) string {
-			return `{"items":[{"n":99,"keep":true,"idea":"x","points":[],"hide":[],"question":"x?"},{"n":1,"keep":true,"idea":"Drones","points":[],"hide":[],"question":"What of drones?"}]}`
+			return `{"items":[{"n":99,"keep":true,"idea":"x","points":[],"words_to_hide":[],"question":"x?"},{"n":1,"keep":true,"idea":"Drones","points":[],"words_to_hide":[],"question":"What of drones?"}]}`
 		}
 	})
 	h.review(c, b)
