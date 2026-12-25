@@ -7,6 +7,7 @@
   import { ApiError, errorMessage } from '$lib/api'
   import { byline } from '$lib/books'
   import { place } from '$lib/highlights'
+  import { relogin } from '$lib/relogin'
   import {
     answerQuestion,
     clearDraft,
@@ -75,6 +76,7 @@
 
   /** What to do when the server says no. */
   function refused(e: unknown) {
+    if (relogin(e)) return
     const code = e instanceof ApiError ? e.code : ''
     problem = errorMessage(e)
     if (code === 'answered') {
@@ -124,8 +126,8 @@
       clearDraft()
       if (phase !== 'done') show('done')
     } catch (e) {
-      if (phase === 'done') toast.error(errorMessage(e))
-      else refused(e)
+      if (phase !== 'done') refused(e)
+      else if (!relogin(e)) toast.error(errorMessage(e))
     } finally {
       busy = null
     }
@@ -138,7 +140,7 @@
       await setDropped(item.ideaId, on)
       dropped = on
     } catch (e) {
-      toast.error(errorMessage(e))
+      if (!relogin(e)) toast.error(errorMessage(e))
     } finally {
       busy = null
     }

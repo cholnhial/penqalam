@@ -33,6 +33,15 @@
     localStorage.setItem('libraryView', v)
   }
 
+  // Again when the reader comes back to a page left open: the card may be yesterday's.
+  function loadReview() {
+    if (document.hidden) return
+    getReview().then(
+      (r) => (review = r),
+      () => {}, // the shelf matters more; the card just isn't there
+    )
+  }
+
   onMount(async () => {
     if (localStorage.getItem('libraryView') === 'list') view = 'list'
     // /library?add opens the add-a-book sheet (the scanner's "Search by title" lands here).
@@ -40,10 +49,7 @@
       adding = true
       replaceState('/library', {})
     }
-    getReview().then(
-      (r) => (review = r),
-      () => {}, // the shelf matters more; the card just isn't there
-    )
+    loadReview()
     try {
       const r = await listBooks()
       books = r.books
@@ -61,6 +67,7 @@
   }
 </script>
 
+<svelte:document onvisibilitychange={loadReview} />
 <svelte:head><title>Library · Penqalam</title></svelte:head>
 
 <header class="flex items-center justify-between gap-4">

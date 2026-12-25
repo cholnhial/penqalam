@@ -23,6 +23,8 @@ export type Overview = {
   bookIds: number[]
   /** Questions left today. */
   ready: number
+  /** Missed today, to try once more. */
+  retry: number
   doneToday: number
   preparing: boolean
   /** Questions couldn't be made a moment ago. */
@@ -104,7 +106,9 @@ export function libraryCard(o: Overview): { title: string; detail: string } {
   if (!o.started) return { title: 'Remember what you read', detail: 'A few questions a day about your highlights' }
   const title = 'Today’s review'
   if (o.ready) return { title, detail: questions(o.ready) + (o.doneToday ? ' left' : '') }
+  if (o.retry) return { title, detail: `${questions(o.retry)} to try once more` }
   if (o.doneToday) return { title, detail: 'Done for today' }
+  if (o.failed) return { title, detail: 'Questions couldn’t be made just now' }
   return { title, detail: o.preparing ? 'Getting your questions ready' : 'Nothing to review today' }
 }
 

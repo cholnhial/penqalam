@@ -89,3 +89,19 @@ func TestNewLeftToday(t *testing.T) {
 	}
 	want(0)
 }
+
+// The Library's card isn't "done" while second tries wait.
+func TestOverviewCountsSecondTries(t *testing.T) {
+	h, c, it := one(t)
+	want := func(n float64) {
+		t.Helper()
+		if got := h.do("GET", "/api/review", nil, c).body["retry"]; got != n {
+			t.Fatalf("retry = %v, want %v", got, n)
+		}
+	}
+	want(0)
+	h.mark(c, it, Missed)
+	want(1)
+	expect(t, h.retry(c, it, map[string]any{"mark": "partly"}), 200, "")
+	want(0)
+}

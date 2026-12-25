@@ -27,7 +27,7 @@ const item = (n: number): Item => ({
   book: { id: 1, title: 'Bees', authors: ['A. Writer'] },
 })
 const session = (o: Partial<Session> = {}): Session => ({ items: [], retry: [], doneToday: 0, preparing: false, failed: false, newLeft: 0, ...o })
-const overview = (o: Partial<Overview> = {}): Overview => ({ started: true, bookIds: [1], ready: 0, doneToday: 0, preparing: false, failed: false, ...o })
+const overview = (o: Partial<Overview> = {}): Overview => ({ started: true, bookIds: [1], ready: 0, retry: 0, doneToday: 0, preparing: false, failed: false, ...o })
 const asked = (r: ReturnType<typeof startRun>) => currentItem(r)?.item.questionId
 
 describe('a session', () => {
@@ -88,6 +88,10 @@ describe('the card in the Library', () => {
     expect(libraryCard(overview({ started: false, bookIds: [] })).title).toBe('Remember what you read')
     expect(libraryCard(overview({ ready: 5 }))).toEqual({ title: 'Today’s review', detail: '5 questions' })
     expect(libraryCard(overview({ ready: 1, doneToday: 4 })).detail).toBe('1 question left')
+    expect(libraryCard(overview({ doneToday: 3, retry: 1 })).detail).toBe('1 question to try once more')
+    expect(libraryCard(overview({ ready: 2, doneToday: 3, retry: 1 })).detail).toBe('2 questions left')
+    expect(libraryCard(overview({ failed: true })).detail).toBe('Questions couldn’t be made just now')
+    expect(libraryCard(overview({ failed: true, doneToday: 3 })).detail).toBe('Done for today')
     expect(libraryCard(overview({ doneToday: 5 })).detail).toBe('Done for today')
     expect(libraryCard(overview({ preparing: true })).detail).toBe('Getting your questions ready')
     expect(libraryCard(overview()).detail).toBe('Nothing to review today')

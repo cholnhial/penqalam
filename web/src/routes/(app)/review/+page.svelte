@@ -9,6 +9,7 @@
   import { Button } from '$lib/components/ui/button'
   import { Skeleton } from '$lib/components/ui/skeleton'
   import { errorMessage } from '$lib/api'
+  import { relogin } from '$lib/relogin'
   import { listBooks, type Book } from '$lib/books'
   import {
     advance,
@@ -50,7 +51,7 @@
     try {
       await fn(mine)
     } catch (e) {
-      if (mine()) view = { kind: 'error', message: errorMessage(e) }
+      if (mine() && !relogin(e)) view = { kind: 'error', message: errorMessage(e) }
     }
   }
 
@@ -60,9 +61,21 @@
     else choose(Number(want) || null)
   })
   // Once the router is ready: on a direct load it isn't yet when the page mounts.
-  afterNavigate(() => {
+  afterNavigate(({ from, to }) => {
     if (page.url.search) replaceState('/review', {})
+    if (from?.route.id === to?.route.id) refresh() // the rail's Review icon, tapped here
   })
+
+  // "Done for today" may be yesterday's, on a page left open: look again, quietly, when the
+  // reader comes back to it.
+  function refresh() {
+    if (view.kind !== 'end' || document.hidden) return
+    attempt((mine) =>
+      today(mine).catch((e) => {
+        if (mine()) relogin(e) // otherwise what's shown can stay
+      }),
+    )
+  }
 
   const start = () =>
     attempt(async (mine) => {
@@ -122,6 +135,7 @@
   }
 </script>
 
+<svelte:document onvisibilitychange={refresh} />
 <svelte:head><title>Review · Penqalam</title></svelte:head>
 
 <div class="flex min-h-11 items-center justify-between">

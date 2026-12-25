@@ -106,6 +106,7 @@ type overview struct {
 	Started   bool    `json:"started"`
 	BookIDs   []int64 `json:"bookIds"`
 	Ready     int     `json:"ready"` // questions in today's session now
+	Retry     int     `json:"retry"` // missed today, to try once more
 	DoneToday int     `json:"doneToday"`
 	Preparing bool    `json:"preparing"`
 	Failed    bool    `json:"failed"` // ideas couldn't be prepared a moment ago
@@ -130,7 +131,7 @@ func (s *Service) writeOverview(w http.ResponseWriter, r *http.Request, userID i
 		return
 	}
 	httpx.JSON(w, http.StatusOK, overview{Started: len(books) > 0, BookIDs: books,
-		Ready: len(today.Items), DoneToday: today.DoneToday, Preparing: preparing, Failed: s.failed(userID)})
+		Ready: len(today.Items), Retry: len(today.Retry), DoneToday: today.DoneToday, Preparing: preparing, Failed: s.failed(userID)})
 }
 
 func (s *Service) handleBooks(w http.ResponseWriter, r *http.Request) {

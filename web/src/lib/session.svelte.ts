@@ -51,6 +51,17 @@ async function forget() {
   await import('./capture/current.svelte').then((m) => m.clearCurrent()).catch(() => {})
 }
 
+/**
+ * Whether an error is because the session ended while a page was open. If so the reader is signed
+ * out here too, but what they were writing is kept, as they are about to log in again.
+ */
+export function expired(e: unknown): boolean {
+  if (!(e instanceof ApiError) || e.code !== 'unauthenticated') return false
+  session.user = null
+  session.loaded = true
+  return true
+}
+
 /** For load functions of pages that only make sense signed out (login, register). */
 export async function redirectIfSignedIn() {
   if (await loadSession()) redirect(307, '/library')

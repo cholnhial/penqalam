@@ -8,6 +8,7 @@
   import { Button } from '$lib/components/ui/button'
   import { errorMessage } from '$lib/api'
   import { byline, type Book } from '$lib/books'
+  import { relogin } from '$lib/relogin'
   import { setReviewBooks, type Overview } from '$lib/review'
 
   let {
@@ -40,7 +41,7 @@
     try {
       onsaved(await setReviewBooks(chosen))
     } catch (e) {
-      error = errorMessage(e)
+      if (!relogin(e)) error = errorMessage(e)
     } finally {
       saving = false
     }
