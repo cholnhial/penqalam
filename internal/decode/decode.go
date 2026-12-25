@@ -6,6 +6,7 @@ package decode
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // Page is a decoded book page. It mirrors PageDoc in web/src/lib/capture/doc.ts.
@@ -77,6 +78,8 @@ var (
 	ErrTimeout    = errors.New("no answer in time")
 	ErrFailed     = errors.New("the page couldn't be read")
 	ErrCredit     = errors.New("out of credit")
+	// ErrCutShort: the answer ran past the length allowed. Asking the same again won't help.
+	ErrCutShort = fmt.Errorf("%w: answer cut short (length)", ErrFailed)
 	// ErrNoProvider: no provider can serve the model without keeping the page.
 	ErrNoProvider = errors.New("no provider can read it without keeping the page")
 	// ErrFiltered: the model's safety filter stopped on the page's text. OpenAI's models do this

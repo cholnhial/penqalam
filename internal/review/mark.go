@@ -64,6 +64,7 @@ type marked struct {
 }
 
 // judge asks the AI to mark an answer.
+// The caller has checked that q's book is in review (store.inReview).
 func (s *Service) judge(ctx context.Context, userID int64, q *question, answer string, right, not Kind) (*marked, error) {
 	ctx, cancel := context.WithTimeout(ctx, markTimeout)
 	defer cancel()
@@ -129,6 +130,9 @@ func (s *Service) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	q, err := s.store.question(ctx, u.ID, pathID(r))
 	if err == nil {
 		err = s.store.unmarked(ctx, q)
+	}
+	if err == nil {
+		err = s.store.inReview(ctx, u.ID, q)
 	}
 	if err != nil {
 		fail(w, "answer", err)
@@ -230,6 +234,10 @@ func (s *Service) handleRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	out := &marked{Mark: in.Mark}
 	if !in.Mark.valid() {
+		if err := s.store.inReview(ctx, u.ID, q); err != nil {
+			fail(w, "retry", err)
+			return
+		}
 		if out, err = s.judge(ctx, u.ID, q, answer, q.kind, q.kind); err != nil {
 			aiFailed(w, err)
 			return

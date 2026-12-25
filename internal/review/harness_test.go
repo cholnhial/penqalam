@@ -34,11 +34,12 @@ func (m *mailbox) Send(_ context.Context, _, _ string, data any) error {
 // fakeAI answers like the model: it keeps every passage unless its text says "fragment", and
 // marks answers by the word they start with (right, half, wrong).
 type fakeAI struct {
-	mu    sync.Mutex
-	asked []decode.Question
-	err   error
-	reply func(q decode.Question) string // instead of the usual answer
-	hold  chan struct{}                  // when set, answers wait for it
+	mu     sync.Mutex
+	asked  []decode.Question
+	err    error
+	reply  func(q decode.Question) string // instead of the usual answer
+	refuse func(q decode.Question) error  // fails some questions
+	hold   chan struct{}                  // when set, answers wait for it
 }
 
 func (f *fakeAI) Ask(ctx context.Context, _ int64, q decode.Question) (*decode.Answer, error) {
@@ -51,6 +52,11 @@ func (f *fakeAI) Ask(ctx context.Context, _ int64, q decode.Question) (*decode.A
 	}
 	if err != nil {
 		return nil, err
+	}
+	if f.refuse != nil {
+		if err := f.refuse(q); err != nil {
+			return nil, err
+		}
 	}
 	if reply != nil {
 		return &decode.Answer{Content: reply(q)}, nil

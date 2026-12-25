@@ -180,7 +180,7 @@ func (o *OpenRouter) complete(ctx context.Context, key, model, system string, co
 	case c.FinishReason == "content_filter" || c.Message.Refusal != "":
 		return nil, ErrFiltered
 	case c.FinishReason == "length":
-		return nil, fmt.Errorf("%w: answer cut short (length)", ErrFailed)
+		return nil, ErrCutShort
 	case c.FinishReason == "error":
 		return nil, fmt.Errorf("%w: the provider failed partway", ErrFailed)
 	}

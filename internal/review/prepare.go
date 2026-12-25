@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ const (
 	batchText    = 24000 // characters in one AI call
 	passageText  = 6000  // characters of one passage
 	maxBatches   = 3     // AI calls in one go
+	dailyBatches = 10    // AI calls in a day (UTC), so marking always has some left
 	failurePause = 10 * time.Minute
 )
 
@@ -33,7 +35,6 @@ func sourceHash(text, note string) string {
 func (p passage) edited() bool {
 	return p.ideaID != 0 && p.status != "dropped" && p.hash != sourceHash(p.text, p.note)
 }
-func (p passage) unprepared() bool { return p.ideaID == 0 || p.edited() }
 
 func (s *Service) preparing(userID int64) bool {
 	s.mu.Lock()
@@ -48,7 +49,7 @@ func (s *Service) prepareIfNeeded(ctx context.Context, userID int64) {
 	at, failed := s.fail[userID]
 	skip := s.busy[userID] || failed && s.now().Sub(at) < failurePause
 	s.mu.Unlock()
-	if skip {
+	if skip || s.paceOf(userID).calls >= dailyBatches {
 		return
 	}
 	list, err := s.store.passages(ctx, userID)
@@ -62,19 +63,33 @@ func (s *Service) prepareIfNeeded(ctx context.Context, userID int64) {
 }
 
 // needed: something can be prepared, and either few ideas wait or an idea is out of date.
-func needed(list []passage) bool {
-	ready, unprepared := 0, false
-	for _, p := range list {
-		switch {
-		case p.edited():
-			return true
-		case p.unprepared():
-			unprepared = true
-		case p.status == "active" && !p.asked:
-			ready++
-		}
+func needed(list []passage) bool { return len(batch(list, batchSize, false)) > 0 }
+
+// pace is how a reader's preparing is going: the AI calls made on day, and how many passages to
+// send at once (0 = batchSize), fewer after a batch the AI wouldn't take.
+type pace struct {
+	day   string
+	calls int
+	size  int
+}
+
+func (s *Service) paceOf(userID int64) pace {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, today := s.pace[userID], s.now().UTC().Format(time.DateOnly)
+	if p.day != today {
+		p.day, p.calls = today, 0
 	}
-	return unprepared && ready < wantReady
+	if p.size == 0 {
+		p.size = batchSize
+	}
+	return p
+}
+
+func (s *Service) setPace(userID int64, p pace) {
+	s.mu.Lock()
+	s.pace[userID] = p
+	s.mu.Unlock()
 }
 
 // prepareSoon prepares ideas in the background, one run at a time per reader. fresh: books were
@@ -100,18 +115,45 @@ func (s *Service) prepareSoon(userID int64, fresh bool) {
 	})
 }
 
+// prepareAll prepares batches until enough ideas wait. A batch the AI refuses, or can't answer in
+// full, is tried again in halves until the passage at fault is alone, and is skipped: otherwise
+// one passage would block the rest for ever. After any other failure nothing is skipped until the
+// same passage has failed alone.
 func (s *Service) prepareAll(ctx context.Context, userID int64, fresh bool) error {
 	for range maxBatches {
+		p := s.paceOf(userID)
+		if p.calls >= dailyBatches {
+			return nil
+		}
 		list, err := s.store.passages(ctx, userID)
 		if err != nil {
 			return err
 		}
-		if !fresh && !needed(list) {
+		todo := batch(list, p.size, fresh)
+		if len(todo) == 0 {
 			return nil
 		}
-		fresh = false
-		n, err := s.prepare(ctx, userID, list)
-		if err != nil || n == 0 {
+		if !todo[0].edited() {
+			fresh = false
+		}
+		p.calls++
+		err = s.prepare(ctx, userID, todo)
+		refused := errors.Is(err, decode.ErrFiltered) || errors.Is(err, decode.ErrCutShort)
+		switch {
+		case err == nil:
+			p.size = min(p.size*2, batchSize)
+		case refused && len(todo) > 1:
+			p.size = len(todo) / 2
+			err = nil
+		case refused, errors.Is(err, errUnreadable) && p.size == 1:
+			p.size = batchSize
+			log.Printf("review: user %d: highlight %d skipped: %v", userID, todo[0].highlightID, err)
+			err = s.store.savePrepared(ctx, userID, []prepared{skipped(todo[0])}, s.now().Unix())
+		case errors.Is(err, errUnreadable):
+			p.size /= 2
+		}
+		s.setPace(userID, p)
+		if err != nil {
 			return err
 		}
 	}
@@ -129,6 +171,8 @@ type askPassage struct {
 	N    int    `json:"n"`
 	Text string `json:"text"`
 	Note string `json:"readers_note,omitempty"`
+	// Learning: the reader has been asked about it already, so it has to be kept.
+	Learning bool `json:"always_keep,omitempty"`
 }
 
 const ideasPrompt = `You help a reader remember the ideas in passages they highlighted in a book. You get JSON: the book, its authors, and numbered passages, some with the reader's own note.
@@ -140,6 +184,8 @@ For every passage, in order, give one item:
 - "points": one to three short points that a good answer to your question has. Only what the passage says.
 - "question": one question that makes the reader recall the idea from memory, answerable in a sentence or two from the passage alone. Ask about the idea, not its wording. Say enough to know which idea is meant without giving away the answer. Name the book or author only if it helps. Never write "the passage" or "the highlight": the reader can't see it. Never ask yes-or-no questions or for lists.
 - "words_to_hide": one to three short phrases, copied exactly from the passage, that answer your question. They are blanked out to make a hint. Check it: someone reading the passage with those phrases blanked must still have to think of the answer. Hide it everywhere it is said, and leave enough showing to jog the memory.
+
+A passage with "always_keep" is one the reader is already learning and has corrected: keep it, and ask about it as it is now.
 
 When "keep" is false, leave the other fields empty. Where the reader's note shows what mattered to them, ask about that. Write in the passage's language.
 
@@ -163,16 +209,34 @@ func object(properties map[string]any, required ...string) map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "required": required, "properties": properties}
 }
 
-// batch is the next passages to prepare: of one book, newest first, edited ones too.
-func batch(list []passage) []passage {
+// batch is the next passages to prepare, up to limit of them, of one book: those edited since
+// their idea was made; else, when few ideas wait or fresh says books were just added, new ones,
+// newest first.
+func batch(list []passage, limit int, fresh bool) []passage {
+	var edited, unmade []passage
+	ready := 0
+	for _, p := range list {
+		switch {
+		case p.edited():
+			edited = append(edited, p)
+		case p.ideaID == 0:
+			unmade = append(unmade, p)
+		case p.status == "active" && !p.asked:
+			ready++
+		}
+	}
+	from := edited
+	if len(edited) == 0 && (fresh || ready < wantReady) {
+		from = unmade
+	}
 	var out []passage
 	size := 0
-	for _, p := range list {
-		if !p.unprepared() || len(out) > 0 && p.bookID != out[0].bookID {
+	for _, p := range from {
+		if len(out) > 0 && p.bookID != out[0].bookID {
 			continue
 		}
 		size += min(utf8.RuneCountInString(p.text), passageText) + min(utf8.RuneCountInString(p.note), passageText)
-		if len(out) == batchSize || len(out) > 0 && size > batchText {
+		if len(out) == limit || len(out) > 0 && size > batchText {
 			break
 		}
 		out = append(out, p)
@@ -180,20 +244,20 @@ func batch(list []passage) []passage {
 	return out
 }
 
-// prepare makes ideas of the next batch in one AI call, and says how many passages it dealt with.
-func (s *Service) prepare(ctx context.Context, userID int64, list []passage) (int, error) {
-	todo := batch(list)
-	if len(todo) == 0 {
-		return 0, nil
-	}
+func skipped(p passage) prepared {
+	return prepared{from: p, status: "skipped", points: []string{}, hide: []string{}}
+}
+
+// prepare makes ideas of the passages in one AI call.
+func (s *Service) prepare(ctx context.Context, userID int64, todo []passage) error {
 	ask := ideasAsk{Book: todo[0].title, Authors: []string{}}
 	_ = json.Unmarshal([]byte(todo[0].authors), &ask.Authors)
 	for i, p := range todo {
-		ask.Passages = append(ask.Passages, askPassage{N: i + 1, Text: cut(p.text, passageText), Note: cut(p.note, passageText)})
+		ask.Passages = append(ask.Passages, askPassage{N: i + 1, Text: cut(p.text, passageText), Note: cut(p.note, passageText), Learning: p.asked})
 	}
 	a, err := s.ai.Ask(ctx, userID, decode.Question{System: ideasPrompt, User: toJSON(ask), Name: "ideas", Schema: ideasSchema, MaxTokens: 12000})
 	if err != nil {
-		return 0, err
+		return err
 	}
 	var reply struct {
 		Items []struct {
@@ -206,12 +270,12 @@ func (s *Service) prepare(ctx context.Context, userID int64, list []passage) (in
 		} `json:"items"`
 	}
 	if err := readJSON(a.Content, &reply); err != nil {
-		return 0, err
+		return err
 	}
 	// A passage the reply leaves out counts as skipped, or it would be sent for ever.
 	out := make([]prepared, len(todo))
 	for i, p := range todo {
-		out[i] = prepared{from: p, status: "skipped", points: []string{}, hide: []string{}}
+		out[i] = skipped(p)
 	}
 	known, kept := 0, 0
 	for _, it := range reply.Items {
@@ -232,13 +296,13 @@ func (s *Service) prepare(ctx context.Context, userID int64, list []passage) (in
 		p.hide = cleanHide(p.from.text, it.Hide)
 	}
 	if known == 0 {
-		return 0, errors.New("review: the reply names none of the passages")
+		return fmt.Errorf("%w: it names none of the passages", errUnreadable)
 	}
 	if err := s.store.savePrepared(ctx, userID, out, s.now().Unix()); err != nil {
-		return 0, err
+		return err
 	}
 	log.Printf("review: user %d: %d ideas from %d passages", userID, kept, len(todo))
-	return len(todo), nil
+	return nil
 }
 
 const blank = "[ … ]"

@@ -142,6 +142,14 @@ func (s store) savePrepared(ctx context.Context, userID int64, list []prepared, 
 	}
 	defer tx.Rollback()
 	for _, p := range list {
+		// An idea being learned outlives an edit the AI makes nothing of, with the question it has.
+		if p.status == "skipped" && p.from.asked {
+			if _, err := tx.ExecContext(ctx, `UPDATE review_ideas SET source_hash = ? WHERE id = ? AND user_id = ?`,
+				sourceHash(p.from.text, p.from.note), p.from.ideaID, userID); err != nil {
+				return err
+			}
+			continue
+		}
 		var id int64
 		// The highlight may have been deleted meanwhile, or the idea dropped.
 		err := tx.QueryRowContext(ctx, `
@@ -227,6 +235,19 @@ func scanQuestion(row interface{ Scan(...any) error }) (*question, error) {
 
 func (s store) question(ctx context.Context, userID, id int64) (*question, error) {
 	return scanQuestion(s.db.QueryRowContext(ctx, selectQuestion+`WHERE q.id = ? AND i.user_id = ?`, id, userID))
+}
+
+// inReview returns errNotFound unless the question's book is still in review and its idea not
+// dropped: only then may its passage go to the AI.
+func (s store) inReview(ctx context.Context, userID int64, q *question) error {
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM review_ideas i
+		JOIN review_books r ON r.book_id = i.book_id AND r.user_id = i.user_id
+		WHERE i.id = ? AND i.user_id = ? AND i.status = 'active'`, q.ideaID, userID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotFound
+	}
+	return err
 }
 
 func (s store) questions(ctx context.Context, query string, args ...any) ([]*question, error) {
