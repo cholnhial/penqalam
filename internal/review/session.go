@@ -54,6 +54,7 @@ type session struct {
 	Items     []item `json:"items"`
 	Retry     []item `json:"retry"` // missed today, to try once more at the end
 	DoneToday int    `json:"doneToday"`
+	NewLeft   int    `json:"newLeft"` // new ideas today still has room for, ready or not
 	Preparing bool   `json:"preparing"`
 	Failed    bool   `json:"failed"` // ideas couldn't be prepared a moment ago
 }
@@ -119,7 +120,8 @@ func (s *Service) today(ctx context.Context, userID int64, more bool) (*session,
 	slices.SortStableFunc(due, func(a, b *question) int { return cmp.Compare(chance[a.id], chance[b.id]) })
 	due = mix(due[:min(len(due), room)])
 	unasked = mix(unasked[:min(len(unasked), room-len(due), max(dailyNew-fresh, 0))])
-	return &session{Items: toItems(append(due, unasked...)), Retry: toItems(retry), DoneToday: done}, nil
+	return &session{Items: toItems(append(due, unasked...)), Retry: toItems(retry), DoneToday: done,
+		NewLeft: max(min(dailyQuestions-done, dailyNew-fresh), 0)}, nil
 }
 
 // mix reorders questions as little as it can so that two in a row are from different books.

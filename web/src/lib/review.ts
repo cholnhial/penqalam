@@ -34,6 +34,8 @@ export type Session = {
   /** Missed today, to try once more at the end. */
   retry: Item[]
   doneToday: number
+  /** New ideas today still has room for, ready or not. */
+  newLeft: number
   preparing: boolean
   failed: boolean
 }
@@ -65,6 +67,12 @@ export async function toggleBook(id: number, on: boolean): Promise<Overview | nu
   if (on && !now.started) return null
   const others = now.bookIds.filter((b) => b !== id)
   return setReviewBooks(on ? [...others, id] : others)
+}
+
+/** Ask what's ready; wait while questions are being made that today has room for; else it's done. */
+export function whatNow(s: Session): 'ask' | 'wait' | 'end' {
+  if (s.items.length || s.retry.length) return 'ask'
+  return s.preparing && s.newLeft > 0 ? 'wait' : 'end'
 }
 
 /** Today's session: the questions left, then those missed, once more. */

@@ -18,6 +18,7 @@
     progress,
     sendTimeZone,
     startRun,
+    whatNow,
     type Mark,
     type Overview,
     type Run,
@@ -90,8 +91,9 @@
   async function look(mine: () => boolean) {
     const s = await getSession()
     if (!mine()) return
-    if (s.items.length || s.retry.length) begin(s)
-    else if (s.preparing && !s.doneToday) {
+    const what = whatNow(s)
+    if (what === 'ask') begin(s)
+    else if (what === 'wait') {
       view = { kind: 'preparing' }
       timer = setTimeout(() => attempt(look), 2000)
     } else await end(mine, s.doneToday > 0, s.failed)

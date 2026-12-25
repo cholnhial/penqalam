@@ -9,6 +9,7 @@ import {
   saveDraft,
   startRun,
   toggleBook,
+  whatNow,
   type Item,
   type Overview,
   type Session,
@@ -25,7 +26,7 @@ const item = (n: number): Item => ({
   pageNumber: '7',
   book: { id: 1, title: 'Bees', authors: ['A. Writer'] },
 })
-const session = (o: Partial<Session> = {}): Session => ({ items: [], retry: [], doneToday: 0, preparing: false, failed: false, ...o })
+const session = (o: Partial<Session> = {}): Session => ({ items: [], retry: [], doneToday: 0, preparing: false, failed: false, newLeft: 0, ...o })
 const overview = (o: Partial<Overview> = {}): Overview => ({ started: true, bookIds: [1], ready: 0, doneToday: 0, preparing: false, failed: false, ...o })
 const asked = (r: ReturnType<typeof startRun>) => currentItem(r)?.item.questionId
 
@@ -66,6 +67,19 @@ describe('a session', () => {
     r = advance(r, { mark: 'missed', dropped: true })
     r = advance(r, { mark: null, dropped: false })
     expect(currentItem(r)).toBeNull()
+  })
+})
+
+describe('what to do with a session', () => {
+  it('asks what is ready, even while more is prepared', () => {
+    expect(whatNow(session({ items: [item(1)], preparing: true, newLeft: 3 }))).toBe('ask')
+    expect(whatNow(session({ retry: [item(1)], preparing: true, newLeft: 3 }))).toBe('ask')
+  })
+  it('waits for questions being made only while today has room for them', () => {
+    expect(whatNow(session({ preparing: true, newLeft: 3 }))).toBe('wait')
+    expect(whatNow(session({ preparing: true, newLeft: 2, doneToday: 1 }))).toBe('wait') // a book added mid-day
+    expect(whatNow(session({ preparing: true, newLeft: 0, doneToday: 3 }))).toBe('end')
+    expect(whatNow(session({ newLeft: 3 }))).toBe('end')
   })
 })
 

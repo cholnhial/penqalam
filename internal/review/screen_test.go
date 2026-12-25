@@ -63,3 +63,29 @@ func TestFailedIsSaid(t *testing.T) {
 	h.review(c, b)
 	said(false)
 }
+
+// newLeft tells the screen whether waiting for ideas being prepared can bring questions today.
+func TestNewLeftToday(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	h.review(c, h.book(c, "Bees", passages(12, "bees")...))
+	want := func(n float64) {
+		t.Helper()
+		if got := h.session(c, "").body["newLeft"]; got != n {
+			t.Fatalf("newLeft = %v, want %v", got, n)
+		}
+	}
+	want(3)
+	for left := 2; left >= 0; left-- {
+		expect(t, h.mark(c, h.session(c, "").list("items")[0], GotIt), 200, "")
+		want(float64(left))
+	}
+	h.later(24 * time.Hour) // five due ones answered leave no room, though no new one was asked
+	for _, id := range h.ideas() {
+		h.seen(id, 30)
+	}
+	for _, it := range h.session(c, "").list("items") {
+		expect(t, h.mark(c, it, GotIt), 200, "")
+	}
+	want(0)
+}

@@ -86,8 +86,9 @@
     <p class="mt-4 flex gap-3 rounded-lg bg-muted p-4 text-sm text-muted-foreground">
       <ShieldCheck class="mt-0.5 size-4 shrink-0" />
       <span>
-        Highlights and notes from the books you choose, and the answers you write, are sent through OpenRouter to an AI model, which writes the
-        questions and marks your answers. Only providers that don’t keep or train on them are used. Penqalam keeps your marks, not your answers.
+        Highlights and notes from the books you choose, with the books’ titles and authors, and the answers you write, are sent through
+        OpenRouter to an AI model, which writes the questions and marks your answers. It uses Penqalam’s free credit, or your own OpenRouter key,
+        if you saved one, when that isn’t available. Only providers that don’t keep or train on them are used. Penqalam keeps your marks, not your answers.
       </span>
     </p>
 
