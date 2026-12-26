@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -97,11 +98,18 @@ func (s *Service) setPace(userID int64, p pace) {
 }
 
 // prepareSoon prepares ideas in the background, one run at a time per reader. fresh: books were
-// just added, so at least one batch is prepared even when others are waiting.
+// just added, so at least one batch is prepared even when others are waiting; when a run is
+// already on, another follows it.
 func (s *Service) prepareSoon(userID int64, fresh bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.startPreparing(userID, fresh)
+}
+
+// startPreparing is prepareSoon for a caller holding s.mu.
+func (s *Service) startPreparing(userID int64, fresh bool) {
 	if s.busy[userID] {
+		s.next[userID] = s.next[userID] || fresh
 		return
 	}
 	s.busy[userID] = true
@@ -109,12 +117,17 @@ func (s *Service) prepareSoon(userID int64, fresh bool) {
 		err := s.prepareAll(s.base, userID, fresh)
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		again := s.next[userID]
 		delete(s.busy, userID)
+		delete(s.next, userID)
 		if err != nil {
 			s.fail[userID] = s.now()
 			log.Printf("review: user %d: preparing: %v", userID, err)
 		} else {
 			delete(s.fail, userID)
+			if again {
+				s.startPreparing(userID, true)
+			}
 		}
 	})
 }
@@ -232,6 +245,16 @@ func batch(list []passage, limit int, fresh bool) []passage {
 	from := edited
 	if len(edited) == 0 && (fresh || ready < wantReady) {
 		from = unmade
+	}
+	if fresh && len(edited) == 0 {
+		// The book just added has no ideas yet: it goes before more of the others.
+		begun := map[int64]bool{}
+		for _, p := range list {
+			begun[p.bookID] = begun[p.bookID] || p.ideaID != 0
+		}
+		if i := slices.IndexFunc(unmade, func(p passage) bool { return !begun[p.bookID] }); i >= 0 {
+			from = unmade[i:]
+		}
 	}
 	var out []passage
 	size := 0

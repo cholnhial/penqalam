@@ -91,3 +91,32 @@ func TestStoppedIdeasCanComeBack(t *testing.T) {
 		t.Fatalf("%d still stopped", n)
 	}
 }
+
+// A book switched on while another is being prepared still gets its first ideas.
+func TestBookAddedWhilePreparingIsPrepared(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	ants := h.book(c, "Ants", passages(2, "ants")...)
+	bees := h.book(c, "Bees", passages(8, "bees")...)
+	hold := make(chan struct{})
+	h.ai.set(func(f *fakeAI) { f.hold = hold })
+	expect(t, h.do("PUT", "/api/review/books", map[string]any{"bookIds": []int{bees}}, c), 200, "")
+	expect(t, h.do("PUT", "/api/review/books", map[string]any{"bookIds": []int{bees, ants}}, c), 200, "")
+	close(hold)
+	h.svc.jobs.Wait()
+	wantBook(t, h.shelf(c)[ants], true, 0, 2, 0, 0, 0)
+	if n := h.ai.count("ideas"); n != 2 {
+		t.Fatalf("asked %d times", n)
+	}
+}
+
+// The first batch after adding a book is that book's, not more of a newer, longer one.
+func TestAddedBookComesFirst(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	ants := h.book(c, "Ants", passages(2, "ants")...)
+	bees := h.book(c, "Bees", passages(30, "bees")...)
+	h.review(c, bees)
+	h.review(c, bees, ants)
+	wantBook(t, h.shelf(c)[ants], true, 0, 2, 0, 0, 0)
+}

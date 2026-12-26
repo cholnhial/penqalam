@@ -37,6 +37,7 @@ type Service struct {
 	jobs sync.WaitGroup
 	mu   sync.Mutex
 	busy map[int64]bool      // readers whose ideas are being prepared
+	next map[int64]bool      // of them, those who added a book meanwhile
 	fail map[int64]time.Time // when preparing last failed, so it isn't tried at every look
 	pace map[int64]pace      // how each reader's preparing is going
 }
@@ -44,7 +45,7 @@ type Service struct {
 // New returns the service. Ideas are prepared in the background until ctx ends.
 func New(ctx context.Context, db *sql.DB, authSvc *auth.Service, ai Asker) *Service {
 	return &Service{store: store{db: db}, auth: authSvc, ai: ai, limits: httpx.NewLimiter(), now: time.Now,
-		base: ctx, busy: map[int64]bool{}, fail: map[int64]time.Time{}, pace: map[int64]pace{}}
+		base: ctx, busy: map[int64]bool{}, next: map[int64]bool{}, fail: map[int64]time.Time{}, pace: map[int64]pace{}}
 }
 
 func (s *Service) Routes(mux *http.ServeMux) {

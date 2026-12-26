@@ -28,10 +28,14 @@
   const status = (id: number) => shelf.books.find((s) => s.bookId === id)
 
   let gone = false
+  const undos: (string | number)[] = []
+  let inReview: number[] = [] // as the server last said
   let timer: ReturnType<typeof setTimeout> | undefined
   onDestroy(() => {
     gone = true
     clearTimeout(timer)
+    // An Undo from another page would change the books behind its back.
+    for (const id of undos) toast.dismiss(id)
   })
 
   async function start() {
@@ -52,7 +56,8 @@
 
   function take(s: Shelf) {
     shelf = s
-    on = Object.fromEntries(s.books.map((b) => [b.bookId, b.inReview]))
+    inReview = s.books.filter((b) => b.inReview).map((b) => b.bookId)
+    on = Object.fromEntries(inReview.map((id) => [id, true]))
     clearTimeout(timer)
     if (s.preparing) timer = setTimeout(refresh, 2000)
   }
@@ -63,12 +68,14 @@
   let changes = 0
   async function refresh() {
     if (gone || saving || !books || document.hidden) return
+    clearTimeout(timer)
     const before = changes
     try {
       const s = await getShelf()
       if (!gone && !saving && before === changes) take(s)
     } catch (e) {
-      if (!gone) relogin(e)
+      if (gone || relogin(e)) return
+      if (shelf.preparing) timer = setTimeout(refresh, 2000)
     }
   }
 
@@ -80,12 +87,12 @@
     changes++
     queue = queue.then(async () => {
       try {
-        await toggleBook(book.id, want, true)
-        toast(want ? `You’ll be asked about "${book.title}".` : `"${book.title}" is out of review. Its progress is kept.`, {
-          action: { label: 'Undo', onClick: () => toggle(book, !want) },
-        })
+        inReview = (await toggleBook(book.id, want, true))?.bookIds ?? inReview
+        const message = want ? `You’ll be asked about "${book.title}".` : `"${book.title}" is out of review. Its progress is kept.`
+        if (gone) return void toast(message)
+        undos.push(toast(message, { action: { label: 'Undo', onClick: () => toggle(book, !want) } }))
       } catch (e) {
-        on[book.id] = !want
+        on[book.id] = inReview.includes(book.id)
         if (!relogin(e)) toast.error(errorMessage(e))
       }
       saving--

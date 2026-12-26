@@ -1,6 +1,7 @@
 <script lang="ts">
   // A book on the books screen: a switch, a line on how it's going, and the ideas the reader
   // stopped, which can come back.
+  import { tick } from 'svelte'
   import { toast } from 'svelte-sonner'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import BookCover from './BookCover.svelte'
@@ -32,6 +33,7 @@
   let open = $state(false)
   let ideas = $state<StoppedIdea[] | null>(null)
   let busy = $state<number | null>(null)
+  let row = $state<HTMLElement | null>(null)
 
   async function show() {
     open = !open
@@ -39,6 +41,10 @@
     ideas = null
     try {
       ideas = await listStopped(book.id)
+      if (!ideas.length) {
+        open = false // brought back in another tab
+        onrestored()
+      }
     } catch (e) {
       open = false
       if (!relogin(e)) toast.error(errorMessage(e))
@@ -52,7 +58,11 @@
       await setDropped(idea.ideaId, false)
       ideas = (ideas ?? []).filter((i) => i !== idea)
       if (!ideas.length) open = false
-      toast('You’ll be asked about it again.')
+      toast(on ? 'You’ll be asked about it again.' : 'You’ll be asked about it when this book is back in review.')
+      busy = null
+      await tick()
+      // Its button is gone: on to the next one, or the book's switch.
+      ;(row?.querySelector<HTMLElement>('[data-again]') ?? row?.querySelector<HTMLElement>('[role=switch]'))?.focus()
       onrestored()
     } catch (e) {
       if (!relogin(e)) toast.error(errorMessage(e))
@@ -62,7 +72,7 @@
   }
 </script>
 
-<li data-testid="review-book">
+<li bind:this={row} data-testid="review-book">
   <label for="{uid}-switch" class="flex min-h-16 cursor-pointer items-center gap-4 px-4 py-3">
     <span class="w-9 shrink-0" aria-hidden="true"><BookCover {book} size="S" /></span>
     <span class="grid min-w-0 flex-1">
@@ -89,7 +99,7 @@
               <p class="line-clamp-4 font-serif leading-snug whitespace-pre-line">{idea.passage}</p>
               <div class="mt-1 flex items-center justify-between gap-2">
                 <span class="text-sm text-muted-foreground">{place({ pageNumber: idea.pageNumber, location: 0 })}</span>
-                <Button variant="outline" class="h-11 px-4" disabled={busy !== null} onclick={() => restore(idea)}>Ask again</Button>
+                <Button data-again variant="outline" class="h-11 px-4" disabled={busy !== null} onclick={() => restore(idea)}>Ask again</Button>
               </div>
             </li>
           {:else}
