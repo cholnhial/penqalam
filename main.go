@@ -119,6 +119,10 @@ func main() {
 	go settingsSvc.RunCleanup(ctx, time.Hour)
 	reviewSvc := review.New(ctx, database, authSvc, settingsSvc)
 	go reviewSvc.RunCleanup(ctx, time.Hour)
+	reminders := review.Reminders{Mail: mailer, Box: box, BaseURL: mailCfg.BaseURL, PerDay: review.PerDay(os.Getenv("REVIEW_EMAILS_PER_DAY"))}
+	reviewSvc.UseReminders(reminders)
+	go reviewSvc.RunReminders(ctx, 15*time.Minute)
+	log.Printf("review reminders: at most %d a day", reminders.PerDay)
 
 	port := getenv("PORT", "8080")
 	addr := net.JoinHostPort(os.Getenv("SERVER_ADDRESS"), port)

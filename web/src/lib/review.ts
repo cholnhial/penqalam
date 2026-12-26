@@ -45,6 +45,21 @@ export type Session = {
 
 export type Marked = { mark: Mark; feedback: string }
 
+/** The email with one question, at the reader's hour. */
+export type Reminders = {
+  /** This server sends them. */
+  available: boolean
+  emailOn: boolean
+  hour: number
+  /** Too many went by without a review; the next review starts them again. */
+  paused: boolean
+  /** The reader hasn't been asked yet whether they'd like them. */
+  offer: boolean
+}
+
+/** An hour of the day, as the reminder email writes it (hourName in remind.go). */
+export const hourName = (h: number) => (h === 0 ? 'midnight' : h === 12 ? 'noon' : h < 12 ? `${h} am` : `${h - 12} pm`)
+
 /** How a book in review, or one with ideas from an earlier time, is going. */
 export type BookStatus = {
   bookId: number
@@ -67,8 +82,13 @@ export const listStopped = async (bookId: number) => (await api<{ ideas: Stopped
 export const getReview = () => api<Overview>('GET', '/review')
 /** Replaces the whole set of books in review. */
 export const setReviewBooks = (bookIds: number[]) => api<Overview>('PUT', '/review/books', { bookIds })
-export const sendTimeZone = () =>
-  api('PUT', '/review/settings', { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+export const sendTimeZone = () => api('PUT', '/review/settings', { timeZone: timeZone() })
+export const getReminders = () => api<Reminders>('GET', '/review/settings')
+export const setReminders = (change: { emailOn?: boolean; hour?: number; hideOffer?: boolean }) =>
+  api('PUT', '/review/settings', change.emailOn ? { ...change, timeZone: timeZone() } : change)
+/** Turns reminders off with the link in one, signed in or not. */
+export const unsubscribe = (token: string) => api('POST', `/review/unsubscribe?token=${encodeURIComponent(token)}`)
 export const getSession = (more = false) => api<Session>('GET', `/review/session${more ? '?more=1' : ''}`)
 export const answerQuestion = (id: number, answer: string, hinted: boolean) =>
   api<Marked>('POST', `/review/questions/${id}/answer`, { answer, hinted })
@@ -100,9 +120,11 @@ export function whatNow(s: Session): 'ask' | 'wait' | 'end' {
 /** Today's session: the questions left, then those missed, once more. */
 export type Run = { items: Item[]; retry: Item[]; at: number; total: number }
 
-export function startRun(s: Session, more = false): Run {
+/** `first`: the question to start with, from the reminder's link, if it's still to be asked. */
+export function startRun(s: Session, more = false, first = 0): Run {
   const before = more ? 0 : s.doneToday
-  return { items: s.items, retry: s.retry, at: before + 1, total: before + s.items.length }
+  const items = [...s.items.filter((i) => i.questionId === first), ...s.items.filter((i) => i.questionId !== first)]
+  return { items, retry: s.retry, at: before + 1, total: before + s.items.length }
 }
 
 export function currentItem(r: Run): { item: Item; again: boolean } | null {

@@ -1,0 +1,345 @@
+package review
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cholnhial/penqalam/internal/mail"
+)
+
+type letter struct {
+	to      string
+	data    mail.ReminderData
+	headers map[string]string
+}
+
+// postman keeps the reminders sent. A failing one counts the tries too.
+type postman struct {
+	sent  []letter
+	tries int
+	err   error
+}
+
+func (p *postman) SendWith(_ context.Context, to, name string, data any, headers map[string]string) error {
+	p.tries++
+	if p.err != nil {
+		return p.err
+	}
+	if name != mail.ReviewReminder {
+		return fmt.Errorf("sent %q", name)
+	}
+	p.sent = append(p.sent, letter{to, data.(mail.ReminderData), headers})
+	return nil
+}
+
+func (p *postman) to() (out []string) {
+	for _, l := range p.sent {
+		out = append(out, strings.TrimSuffix(l.to, "@example.com"))
+	}
+	return out
+}
+
+func (h *harness) settings(c *http.Cookie, in map[string]any) {
+	h.t.Helper()
+	expect(h.t, h.do("PUT", "/api/review/settings", in, c), 204, "")
+}
+
+func (h *harness) reminders(c *http.Cookie) map[string]any {
+	h.t.Helper()
+	r := h.do("GET", "/api/review/settings", nil, c)
+	expect(h.t, r, 200, "")
+	return r.body
+}
+
+func (h *harness) round() { h.svc.remind(context.Background()) }
+
+// reader signs someone up with ideas to review and the reminder at 8 am UTC. It's 9 am.
+func (h *harness) reader(name string, ideas int) *http.Cookie {
+	h.t.Helper()
+	c := h.signIn(name + "@example.com")
+	h.review(c, h.book(c, "Bees", passages(ideas, name)...))
+	h.settings(c, map[string]any{"timeZone": "UTC", "emailOn": true, "hour": 8})
+	return c
+}
+
+func TestReminderSettings(t *testing.T) {
+	h, c, _ := one(t)
+	is := func(when string, on bool, hour float64, paused, offer bool) {
+		t.Helper()
+		got := h.reminders(c)
+		if got["emailOn"] != on || got["hour"] != hour || got["paused"] != paused || got["offer"] != offer || got["available"] != true {
+			t.Fatalf("%s: %v", when, got)
+		}
+	}
+	is("at first", false, 8, false, true)
+	h.settings(c, map[string]any{"timeZone": "Australia/Sydney"}) // as the app has always sent it
+	is("zone only", false, 8, false, true)
+	h.settings(c, map[string]any{"emailOn": true, "hour": 19})
+	is("on", true, 19, false, false)
+	h.settings(c, map[string]any{"emailOn": false})
+	is("off again: not offered twice", false, 19, false, false)
+	for _, bad := range []map[string]any{{}, {"hour": 24}, {"hour": -1}, {"hour": 7, "timeZone": "Nowhere"}, {"emailOn": "yes"}} {
+		if r := h.do("PUT", "/api/review/settings", bad, c); r.code != 400 {
+			t.Errorf("%v: %d", bad, r.code)
+		}
+	}
+	is("refused changes", false, 19, false, false)
+
+	b := h.signIn("b@example.com")
+	h.settings(b, map[string]any{"hideOffer": true})
+	if got := h.reminders(b); got["offer"] != false || got["emailOn"] != false {
+		t.Fatalf("no thanks: %v", got)
+	}
+	expect(t, h.do("GET", "/api/review/settings", nil, nil), 401, "unauthenticated")
+}
+
+func TestReminderSent(t *testing.T) {
+	h := newHarness(t)
+	c := h.reader("a", 3)
+	h.round()
+	if len(h.post.sent) != 1 {
+		t.Fatalf("sent %v; logs %s", h.post.sent, h.logs)
+	}
+	l := h.post.sent[0]
+	first := h.session(c, "").list("items")[0]
+	if l.to != "a@example.com" || l.data.Question != first["question"] || l.data.More != 2 || l.data.Title != "Bees" || l.data.Authors != "A. Writer" || l.data.Hour != "8 am" {
+		t.Fatalf("%+v, first question %v", l, first)
+	}
+	if l.data.URL != fmt.Sprintf("https://penqalam.com/review?q=%v", first["questionId"]) || l.data.SettingsURL != "https://penqalam.com/settings?show=reminders" {
+		t.Fatalf("links: %+v", l.data)
+	}
+	stop, _ := url.Parse(l.data.StopURL)
+	if stop.Path != "/unsubscribe" || l.headers["List-Unsubscribe"] != "<https://penqalam.com/api/review/unsubscribe?"+stop.RawQuery+">" || l.headers["List-Unsubscribe-Post"] != "List-Unsubscribe=One-Click" {
+		t.Fatalf("unsubscribe: %v, %v", stop, l.headers)
+	}
+	h.round() // a later look, or a restart
+	h.later(time.Hour)
+	h.round()
+	if len(h.post.sent) != 1 {
+		t.Fatal("sent twice in a day")
+	}
+	if strings.Contains(h.logs.String(), "example.com") || strings.Contains(h.logs.String(), l.data.Question) {
+		t.Errorf("logs: %s", h.logs)
+	}
+}
+
+func TestReminderNotSent(t *testing.T) {
+	for name, setUp := range map[string]func(h *harness, c *http.Cookie){
+		"off":         func(h *harness, c *http.Cookie) { h.settings(c, map[string]any{"emailOn": false}) },
+		"unconfirmed": func(h *harness, c *http.Cookie) { h.db.Exec(`UPDATE users SET email_verified_at = NULL`) },
+		"no book":     func(h *harness, c *http.Cookie) { h.review(c) },
+		"reviewed today": func(h *harness, c *http.Cookie) {
+			expect(h.t, h.mark(c, h.session(c, "").list("items")[0], GotIt), 200, "")
+		},
+		"too early": func(h *harness, c *http.Cookie) { h.settings(c, map[string]any{"hour": 10}) },
+		"too late":  func(h *harness, c *http.Cookie) { h.settings(c, map[string]any{"hour": 6}) },
+	} {
+		h := newHarness(t)
+		setUp(h, h.reader("a", 3))
+		h.round()
+		if h.post.tries != 0 {
+			t.Errorf("%s: sent", name)
+		}
+	}
+}
+
+// The hour is the reader's own, through clock changes, and up to three hours late.
+func TestReminderHour(t *testing.T) {
+	for _, tc := range []struct {
+		zone string
+		hour int
+		at   string // UTC
+		want bool
+	}{
+		{"UTC", 8, "2027-01-04T07:59:00Z", false},
+		{"UTC", 8, "2027-01-04T08:00:00Z", true},
+		{"UTC", 8, "2027-01-04T10:59:00Z", true},
+		{"UTC", 8, "2027-01-04T11:00:00Z", false},
+		{"Australia/Sydney", 8, "2027-01-03T21:05:00Z", true},  // summer time, +11
+		{"Australia/Sydney", 8, "2027-07-03T21:05:00Z", false}, // winter, +10
+		{"Australia/Sydney", 8, "2027-07-03T22:05:00Z", true},
+		{"Asia/Kolkata", 0, "2027-01-04T18:35:00Z", true},
+		{"America/New_York", 2, "2027-03-14T07:30:00Z", true}, // 2 am doesn't exist this day
+		{"UTC", 23, "2027-01-04T23:30:00Z", true},
+		{"UTC", 23, "2027-01-05T00:30:00Z", false}, // the day is over
+	} {
+		at, err := time.Parse(time.RFC3339, tc.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := inWindow(at, tc.zone, tc.hour); got != tc.want {
+			t.Errorf("%s at %d: %s = %v", tc.zone, tc.hour, tc.at, got)
+		}
+	}
+}
+
+func TestReminderBacksOff(t *testing.T) {
+	h := newHarness(t)
+	c := h.reader("a", 3)
+	run := func(n int) (sent []int) {
+		for day := range n {
+			before := len(h.post.sent)
+			h.round()
+			if len(h.post.sent) > before {
+				sent = append(sent, day)
+			}
+			h.later(24 * time.Hour)
+		}
+		return sent
+	}
+	if got := run(60); !slices.Equal(got, []int{0, 1, 2, 9, 16, 23, 30}) {
+		t.Fatalf("sent on days %v", got)
+	}
+	if got := h.reminders(c); got["paused"] != true || got["emailOn"] != true {
+		t.Fatalf("paused: %v", got)
+	}
+	expect(t, h.mark(c, h.session(c, "").list("items")[0], GotIt), 200, "")
+	if h.reminders(c)["paused"] != false {
+		t.Fatal("a review should start it afresh")
+	}
+	if got := run(4); !slices.Equal(got, []int{1, 2, 3}) { // reviewed on day 0
+		t.Fatalf("after a review: %v", got)
+	}
+	h.settings(c, map[string]any{"emailOn": true})
+	if got := run(2); !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("after turning it on again: %v", got)
+	}
+}
+
+func TestReminderCap(t *testing.T) {
+	h := newHarness(t)
+	for _, name := range []string{"a", "b", "c"} {
+		h.reader(name, 1)
+	}
+	h.svc.reminders.PerDay = 2
+	h.round()
+	h.round()
+	if got := h.post.to(); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("first day: %v", got)
+	}
+	if n := strings.Count(h.logs.String(), "REVIEW_EMAILS_PER_DAY"); n != 1 {
+		t.Errorf("the cap was logged %d times: %s", n, h.logs)
+	}
+	h.later(24 * time.Hour)
+	h.round()
+	if got := h.post.to()[2:]; !slices.Equal(got, []string{"c", "a"}) { // c has waited longest
+		t.Fatalf("second day: %v", got)
+	}
+
+	h.later(24 * time.Hour)
+	h.svc.reminders.PerDay = 0
+	h.round()
+	if len(h.post.sent) != 4 {
+		t.Fatal("0 should send none")
+	}
+	if got := h.reminders(h.signIn("d@example.com")); got["available"] != false || got["offer"] != false {
+		t.Fatalf("offered while off: %v", got)
+	}
+}
+
+func TestReminderFails(t *testing.T) {
+	h := newHarness(t)
+	for _, name := range []string{"a", "b", "c", "d"} {
+		h.reader(name, 1)
+	}
+	h.post.err = errors.New("550 <A@Example.com>: no such user")
+	h.round()
+	if h.post.tries != 3 {
+		t.Fatalf("%d tries; three failures should end the round", h.post.tries)
+	}
+	if strings.Contains(strings.ToLower(h.logs.String()), "example.com") || !strings.Contains(h.logs.String(), "550") {
+		t.Errorf("logs: %s", h.logs)
+	}
+	if n := h.count(`SELECT sum(ignored) FROM review_settings`); n != 0 {
+		t.Fatalf("unsent emails counted as ignored: %d", n)
+	}
+	h.post.err = nil
+	h.round()
+	if got := h.post.to(); !slices.Equal(got, []string{"d"}) {
+		t.Fatalf("same day: %v", got)
+	}
+	h.later(24 * time.Hour)
+	h.round()
+	if len(h.post.sent) != 5 {
+		t.Fatalf("next day: %v", h.post.to())
+	}
+}
+
+func (h *harness) unsubscribe(method, query string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "/api/review/unsubscribe?"+query, strings.NewReader("List-Unsubscribe=One-Click"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://mail.example.com")
+	rec := httptest.NewRecorder()
+	h.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestUnsubscribe(t *testing.T) {
+	h := newHarness(t)
+	c, b := h.reader("a", 1), h.reader("b", 1)
+	h.round()
+	link, _ := url.Parse(h.post.sent[0].data.StopURL)
+
+	// Mail scanners open links by themselves: opening one changes nothing.
+	if rec := h.unsubscribe("GET", link.RawQuery); rec.Code != 303 || rec.Header().Get("Location") != "/unsubscribe?"+link.RawQuery {
+		t.Fatalf("GET: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, bad := range []string{"", "token=", "token=abc", link.RawQuery[:len(link.RawQuery)-4] + "AAAA", "token=%00"} {
+		if rec := h.unsubscribe("POST", bad); rec.Code != 400 {
+			t.Errorf("%q: %d", bad, rec.Code)
+		}
+	}
+	if h.reminders(c)["emailOn"] != true {
+		t.Fatal("turned off too soon")
+	}
+	for range 2 {
+		if rec := h.unsubscribe("POST", link.RawQuery); rec.Code != 204 {
+			t.Fatalf("POST: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if h.reminders(c)["emailOn"] != false || h.reminders(b)["emailOn"] != true {
+		t.Fatal("it should turn off a's reminders only")
+	}
+
+	// A deleted account's link still answers, and never touches whoever has its number next.
+	h.settings(c, map[string]any{"emailOn": true})
+	h.db.Exec(`UPDATE users SET created_at = created_at + 1 WHERE email = 'a@example.com'`)
+	if rec := h.unsubscribe("POST", link.RawQuery); rec.Code != 204 || h.reminders(c)["emailOn"] != true {
+		t.Fatalf("an old account's link: %d %v", rec.Code, h.reminders(c))
+	}
+}
+
+func TestHourName(t *testing.T) {
+	for h, want := range map[int]string{0: "midnight", 1: "1 am", 11: "11 am", 12: "noon", 13: "1 pm", 23: "11 pm"} {
+		if got := hourName(h); got != want {
+			t.Errorf("%d: %q", h, got)
+		}
+	}
+}
+
+func TestReminderKeepsThePassage(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	h.review(c, h.book(c, "Bees", "Bees dance to share directions with the hive, and the angle to the sun is the answer"))
+	h.settings(c, map[string]any{"timeZone": "UTC", "emailOn": true, "hour": 8})
+	h.round()
+	if len(h.post.sent) != 1 || strings.Contains(fmt.Sprintf("%+v", h.post.sent), "the angle to the sun") {
+		t.Fatalf("sent: %+v", h.post.sent)
+	}
+}
+
+func TestPerDay(t *testing.T) {
+	for in, want := range map[string]int{"": 100, "0": 0, "2000": 2000, " 50 ": 50, "-1": 100, "lots": 100} {
+		if got := PerDay(in); got != want {
+			t.Errorf("%q: %d", in, got)
+		}
+	}
+}

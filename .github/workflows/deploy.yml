@@ -152,6 +152,10 @@ jobs:
           test "$(code -b /tmp/jar -H "$J" -X POST $B/api/kindle/code)" = 403 && grep -q kindle_off /tmp/body
           test "$(code $B/api/kindle/app/me)" = 401
 
+          # Review reminders: off until asked for; a made-up unsubscribe link is refused.
+          test "$(code -b /tmp/jar $B/api/review/settings)" = 200 && grep -q '"emailOn":false' /tmp/body
+          test "$(code -X POST "$B/api/review/unsubscribe?token=abc")" = 400 && grep -q bad_link /tmp/body
+
           # Reading pages: CI has no community key, so the free reader is off and pages are read
           # on the phone; no key → the server won't decode; a key can't be saved while OpenRouter
           # is unreachable. The key file is the server's alone.
@@ -234,11 +238,14 @@ jobs:
           OPENROUTER_COMMUNITY_API_KEY: ${{ secrets.OPENROUTER_COMMUNITY_API_KEY }}
           # Who may import from Kindle: emails with commas and no spaces, * for everyone, unset for nobody.
           KINDLE_IMPORT_USERS: ${{ secrets.KINDLE_IMPORT_USERS }}
+          # Review reminders a day, a repository variable: unset = 100, 0 = none. Raise it with the
+          # mail plan, leaving room for sign-up and password emails.
+          REVIEW_EMAILS_PER_DAY: ${{ vars.REVIEW_EMAILS_PER_DAY }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD,GOOGLE_BOOKS_API_KEY,OPENROUTER_COMMUNITY_API_KEY,KINDLE_IMPORT_USERS
+          envs: APP_NAME,DEPLOY_PATH,DOMAIN,APP_PORT,MAIL_HOST,MAIL_USERNAME,MAIL_PASSWORD,GOOGLE_BOOKS_API_KEY,OPENROUTER_COMMUNITY_API_KEY,KINDLE_IMPORT_USERS,REVIEW_EMAILS_PER_DAY
           script: |
             set -euo pipefail
             RELEASE="$DEPLOY_PATH/release"
@@ -261,6 +268,9 @@ jobs:
                 *[[:space:]\'\"\\]*) echo "$var contains a space, quote or backslash; systemd can't read it unquoted"; exit 1 ;;
               esac
             done
+            case "${REVIEW_EMAILS_PER_DAY:-}" in
+              *[!0-9]*) echo "REVIEW_EMAILS_PER_DAY must be a whole number"; exit 1 ;;
+            esac
             umask 077
             {
               echo "PORT=$APP_PORT"
@@ -273,6 +283,7 @@ jobs:
               echo "GOOGLE_BOOKS_API_KEY=$GOOGLE_BOOKS_API_KEY"
               echo "OPENROUTER_COMMUNITY_API_KEY=$OPENROUTER_COMMUNITY_API_KEY"
               echo "KINDLE_IMPORT_USERS=$KINDLE_IMPORT_USERS"
+              echo "REVIEW_EMAILS_PER_DAY=${REVIEW_EMAILS_PER_DAY:-}"
             } > "$DEPLOY_PATH/.env.new"
             mv -f "$DEPLOY_PATH/.env.new" "$DEPLOY_PATH/.env"
             umask 022

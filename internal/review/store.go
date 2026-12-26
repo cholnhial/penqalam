@@ -83,12 +83,6 @@ func (s store) zone(ctx context.Context, userID int64) (string, error) {
 	return z, err
 }
 
-func (s store) setZone(ctx context.Context, userID int64, zone string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO review_settings (user_id, time_zone) VALUES (?, ?)
-		ON CONFLICT (user_id) DO UPDATE SET time_zone = excluded.time_zone`, userID, zone)
-	return err
-}
-
 // passage is a highlight in a book under review, with the idea made from it, if any.
 type passage struct {
 	highlightID, bookID int64
@@ -359,6 +353,10 @@ func (s store) addMark(ctx context.Context, userID int64, q *question, m Mark, n
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO review_questions (idea_id, kind, text, created_at) VALUES (?, ?, ?, ?)`,
 		q.ideaID, nextKind, nextText, now.Unix()); err != nil {
+		return err
+	}
+	// They're back: reminders start afresh.
+	if _, err := tx.ExecContext(ctx, `UPDATE review_settings SET ignored = 0 WHERE user_id = ?`, userID); err != nil {
 		return err
 	}
 	return tx.Commit()

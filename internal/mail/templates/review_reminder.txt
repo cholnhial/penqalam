@@ -1,0 +1,21 @@
+{{define "subject"}}A question from {{.Data.ShortTitle}}{{end}}
+{{define "text"}}
+{{.Data.ShortTitle}}{{with .Data.Authors}} · {{.}}{{end}}
+
+{{.Data.Question}}
+
+Try to answer before you open it.
+
+Answer this question:
+{{.Data.URL}}
+{{if .Data.More}}
+{{.Data.More}} more {{if eq .Data.More 1}}is{{else}}are{{end}} ready after this one.
+{{end}}
+-- 
+You asked for this at {{.Data.Hour}} on days with something to review.
+Change the time: {{.Data.SettingsURL}}
+Turn off reminders: {{.Data.StopURL}}
+
+Penqalam, memories in ink
+{{.Site.URL}}
+{{end}}

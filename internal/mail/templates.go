@@ -18,7 +18,9 @@ import (
 //	<name>.html  html/template; must define "title" and "content" (placed inside layout.html)
 //
 // layout.html is the shared branded frame for every HTML email, plus reusable pieces
-// ("heading", "button" via dict "URL" "Label", "fallback-link"). Templates receive a View:
+// ("heading", "button" via dict "URL" "Label", "fallback-link"). An email may also define
+// "preview" (hidden text the inbox shows beside the subject) and "reason" (why it was sent, in
+// the footer). Templates receive a View:
 // {{.Site.Name}}, {{.Site.URL}}, {{.Year}} and the email's own data as {{.Data}}.
 //
 //go:embed templates/*

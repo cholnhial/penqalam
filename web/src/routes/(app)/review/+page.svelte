@@ -6,6 +6,7 @@
   import LibraryBig from '@lucide/svelte/icons/library-big'
   import LoaderCircle from '@lucide/svelte/icons/loader-circle'
   import ReviewBooks from '$lib/components/ReviewBooks.svelte'
+  import ReviewReminder from '$lib/components/ReviewReminder.svelte'
   import ReviewQuestion from '$lib/components/ReviewQuestion.svelte'
   import { Button } from '$lib/components/ui/button'
   import { Skeleton } from '$lib/components/ui/skeleton'
@@ -56,7 +57,11 @@
     }
   }
 
+  // The question in the reminder that was opened, asked first.
+  let first = 0
+
   onMount(() => {
+    first = Number(page.url.searchParams.get('q')) || 0
     const want = page.url.searchParams.get('choose')
     if (want === null) start()
     else choose(Number(want) || null)
@@ -116,7 +121,7 @@
   }
 
   function begin(s: Session, more = false) {
-    run = startRun(s, more)
+    run = startRun(s, more, first)
     view = { kind: 'asking' }
     scrollTo({ top: 0 })
   }
@@ -198,5 +203,6 @@
         <Button variant="outline" class="h-11 px-5 text-base" onclick={() => begin(more, true)}>{more.items.length} more</Button>
       {/if}
     </div>
+    {#if view.done}<ReviewReminder offer />{/if}
   </div>
 {/if}

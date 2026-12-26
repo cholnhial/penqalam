@@ -16,9 +16,10 @@ import (
 // Sample data for every template. A new template without an entry here fails the test,
 // so each email is rendered at least once in CI.
 var samples = map[string]any{
-	VerifyEmail:   LinkData{URL: "https://penqalam.com/verify?token=abc&x=1", ExpiresIn: "24 hours"},
-	ResetPassword: LinkData{URL: "https://penqalam.com/reset?token=abc&x=1", ExpiresIn: "1 hour"},
-	TestEmail:     TestData{Version: "abc1234", Host: "linode"},
+	VerifyEmail:    LinkData{URL: "https://penqalam.com/verify?token=abc&x=1", ExpiresIn: "24 hours"},
+	ResetPassword:  LinkData{URL: "https://penqalam.com/reset?token=abc&x=1", ExpiresIn: "1 hour"},
+	TestEmail:      TestData{Version: "abc1234", Host: "linode"},
+	ReviewReminder: reminder("Why does shallow work crowd out deep work?"),
 }
 
 func loadTest(t *testing.T) *Templates {

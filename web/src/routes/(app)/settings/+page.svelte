@@ -26,6 +26,7 @@
   import { deleteAccount, session, signOut } from '$lib/session.svelte'
   import { setTheme, theme, type ThemeChoice } from '$lib/theme.svelte'
   import { Button } from '$lib/components/ui/button'
+  import ReviewReminder from '$lib/components/ReviewReminder.svelte'
   import KindleSection from '$lib/components/KindleSection.svelte'
 
   const themes: { value: ThemeChoice; label: string; icon: typeof Sun }[] = [
@@ -188,6 +189,8 @@
     {/each}
   </div>
 </section>
+
+<ReviewReminder />
 
 <section class="mt-10 scroll-mt-20" id="reading" aria-labelledby="reading-title">
   <h2 id="reading-title" class="text-sm font-semibold tracking-wide text-muted-foreground uppercase">Reading pages</h2>

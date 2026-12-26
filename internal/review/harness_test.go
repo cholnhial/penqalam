@@ -22,6 +22,7 @@ import (
 	"github.com/cholnhial/penqalam/internal/decode"
 	"github.com/cholnhial/penqalam/internal/highlights"
 	"github.com/cholnhial/penqalam/internal/mail"
+	"github.com/cholnhial/penqalam/internal/secret"
 )
 
 type mailbox struct{ last mail.LinkData }
@@ -108,6 +109,7 @@ type harness struct {
 	db   *sql.DB
 	ai   *fakeAI
 	box  *mailbox
+	post *postman
 	logs *bytes.Buffer
 	mu   sync.Mutex
 	at   time.Time
@@ -128,9 +130,14 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, db: d, ai: &fakeAI{}, box: mb, logs: &bytes.Buffer{}, at: monday}
+	h := &harness{t: t, db: d, ai: &fakeAI{}, box: mb, post: &postman{}, logs: &bytes.Buffer{}, at: monday}
 	h.svc = New(context.Background(), d, a, h.ai)
 	h.svc.now = func() time.Time { h.mu.Lock(); defer h.mu.Unlock(); return h.at }
+	key, err := secret.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc.UseReminders(Reminders{Mail: h.post, Box: key, BaseURL: "https://penqalam.com", PerDay: 100})
 	t.Cleanup(h.svc.jobs.Wait)
 	mux := http.NewServeMux()
 	a.Routes(mux)

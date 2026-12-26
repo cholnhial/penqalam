@@ -149,14 +149,14 @@ export const units: Unit[] = [
     kind: 'legal',
     title: 'How your data is used',
     icon: 'shield',
-    updated: 'Last updated 25 December 2026',
+    updated: 'Last updated 26 December 2026',
     columns: [
       [
         {
           heading: 'What we keep',
           text: [
             'Your email address and a one-way hash of your password (argon2id). The books you add, your highlights, notes and page numbers, how you’ve chosen to read pages, and counts of what you’ve used of the free AI today.',
-            'If you use Review: the books you chose, the ideas and questions made from your highlights, how well you remembered each one and when, and your time zone.',
+            'If you use Review: the books you chose, the ideas and questions made from your highlights, how well you remembered each one and when, and your time zone. If you ask for reminders, also the hour you chose and when the last one was sent.',
             'If you add an OpenRouter key, it’s stored encrypted, and only its last four characters are ever shown.',
           ],
         },
@@ -173,7 +173,7 @@ export const units: Unit[] = [
           text: [
             'Unless you choose your phone, each page you photograph goes through penqalam.com to OpenRouter and the model’s provider to be read, on our free credit or your own key. Only providers that don’t keep or train on pages are used, and we don’t store or log the page.',
             'Review is off until you choose books for it. Then the highlights and notes in those books, with their titles and authors, and the answers you write, go the same way, so the AI can write the questions and mark your answers.',
-            'Book searches go to Open Library and Google Books through our server, with only the title or ISBN. Mailjet sends our emails. Linode (Akamai) hosts the server. For Kindle imports you sign in to Amazon on your phone; we never get your password or session.',
+            'Book searches go to Open Library and Google Books through our server, with only the title or ISBN. Mailjet sends our emails; a review reminder, if you ask for them, has one question and its book’s title and author in it. Linode (Akamai) hosts the server. For Kindle imports you sign in to Amazon on your phone; we never get your password or session.',
           ],
         },
         {

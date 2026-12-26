@@ -33,6 +33,9 @@ type Service struct {
 	limits *httpx.Limiter
 	now    func() time.Time
 
+	reminders Reminders
+	fullDay   string // when the day's reminders last ran out, to log it once; the loop's own
+
 	base context.Context // background work stops when it ends
 	jobs sync.WaitGroup
 	mu   sync.Mutex
@@ -63,7 +66,10 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/review/books", user(s.handleShelf))
 	mux.HandleFunc("PUT /api/review/books", write(s.handleBooks))
 	mux.HandleFunc("GET /api/review/books/{id}/stopped", user(s.handleStopped))
+	mux.HandleFunc("GET /api/review/settings", user(s.handleGetSettings))
 	mux.HandleFunc("PUT /api/review/settings", write(s.handleSettings))
+	mux.HandleFunc("GET /api/review/unsubscribe", s.handleUnsubscribeLink)
+	mux.HandleFunc("POST /api/review/unsubscribe", s.handleUnsubscribe)
 	mux.HandleFunc("GET /api/review/session", user(s.handleSession))
 	mux.HandleFunc("POST /api/review/questions/{id}/answer", write(s.handleAnswer))
 	mux.HandleFunc("POST /api/review/questions/{id}/mark", write(s.handleMark))
@@ -162,25 +168,6 @@ func (s *Service) handleBooks(w http.ResponseWriter, r *http.Request) {
 		s.prepareSoon(u.ID, added)
 	}
 	s.writeOverview(w, r, u.ID)
-}
-
-func (s *Service) handleSettings(w http.ResponseWriter, r *http.Request) {
-	u := auth.UserFrom(r.Context())
-	var in struct {
-		TimeZone string `json:"timeZone"`
-	}
-	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	if _, err := time.LoadLocation(in.TimeZone); err != nil || in.TimeZone == "" || in.TimeZone == "Local" || len(in.TimeZone) > 64 {
-		httpx.Error(w, http.StatusBadRequest, "bad_time_zone", "We don't know that time zone.")
-		return
-	}
-	if err := s.store.setZone(r.Context(), u.ID, in.TimeZone); err != nil {
-		httpx.Internal(w, "review: settings", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Service) handleIdea(w http.ResponseWriter, r *http.Request) {

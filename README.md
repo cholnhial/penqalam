@@ -45,6 +45,7 @@ Environment:
 | `OPENLIBRARY_BASE_URL`, `OPENLIBRARY_COVERS_URL`, `GOOGLE_BOOKS_BASE_URL`, `GOOGLE_BOOKS_COVERS_URL` | the public APIs | for tests (CI points Open Library at a closed port) |
 | `OPENROUTER_COMMUNITY_API_KEY` | unset | turns on the free reader: this OpenRouter key reads pages first (Claude Haiku 5.5, 30 pages a reader a day) while its account has credit |
 | `KINDLE_IMPORT_USERS` | unset | who may import from Kindle: emails separated by commas, `*` for everyone, unset for nobody |
+| `REVIEW_EMAILS_PER_DAY` | `100` | the most review reminders sent in a day (UTC); `0` turns them off. Keep room in the mail plan for sign-up and password emails |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | for tests (a fake OpenRouter) |
 
 ## Accounts
@@ -169,6 +170,15 @@ provides `heading`, `button` and `fallback-link`). Add the name as a constant in
 `internal/mail/mailer.go` and sample data in `mail_test.go`; the tests render every template.
 All templates are parsed at startup, so a broken one stops the server from starting.
 
+An email can also define `preview` (what the inbox shows beside the subject) and `reason` (why it
+was sent, in the footer).
+
+**Review reminders** (`internal/review/remind.go`): one question by email, for readers who ask for
+it, at their hour and only on days with something to review and nothing reviewed yet. After 3
+without a review they turn weekly, and after 4 weekly ones they pause until the next review.
+`REVIEW_EMAILS_PER_DAY` is the limit across all readers. The default suits Mailjet's free plan (200
+emails a day); when the log says the day's reminders ran out, move to a bigger plan and raise it.
+
 Send yourself a test email with the current settings:
 
 ```bash
@@ -186,7 +196,7 @@ the first run. The app listens on `127.0.0.1:8092` behind nginx.
 
 Repository setup: an environment named **Deployment** with the secrets `SSH_HOST`, `SSH_USER`
 (root, or a user that can manage systemd and nginx), `SSH_PRIVATE_KEY`, and `MAIL_HOST`,
-`MAIL_USERNAME`, `MAIL_PASSWORD`, `GOOGLE_BOOKS_API_KEY` (written to `/opt/penqalam/.env`, root-only). DNS for
+`MAIL_USERNAME`, `MAIL_PASSWORD`, `GOOGLE_BOOKS_API_KEY` (written to `/opt/penqalam/.env`, root-only). The variable `REVIEW_EMAILS_PER_DAY` is optional. DNS for
 `penqalam.com` must point at the server before the first deploy; `www.penqalam.com` is added to
 the certificate on the first deploy after its DNS record exists.
 

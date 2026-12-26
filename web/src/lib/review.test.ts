@@ -4,11 +4,13 @@ import {
   bookLine,
   clearDraft,
   currentItem,
+  hourName,
   libraryCard,
   loadDraft,
   progress,
   sections,
   saveDraft,
+  setReminders,
   startRun,
   toggleBook,
   whatNow,
@@ -70,6 +72,38 @@ describe('a session', () => {
     r = advance(r, { mark: 'missed', dropped: true })
     r = advance(r, { mark: null, dropped: false })
     expect(currentItem(r)).toBeNull()
+  })
+})
+
+describe('a session opened from the reminder', () => {
+  const three = session({ items: [item(1), item(2), item(3)], doneToday: 1 })
+  it('starts with the question in the email', () => {
+    const r = startRun(three, false, 3)
+    expect(r.items.map((i) => i.questionId)).toEqual([3, 1, 2])
+    expect(progress(r)).toBe('2 of 4')
+  })
+
+  it('is the usual session when that question was answered since', () => {
+    expect(startRun(three, false, 99).items.map((i) => i.questionId)).toEqual([1, 2, 3])
+  })
+})
+
+describe('reminders', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('names hours as the email does', () => {
+    expect([0, 1, 8, 11, 12, 13, 23].map(hourName)).toEqual(['midnight', '1 am', '8 am', '11 am', 'noon', '1 pm', '11 pm'])
+  })
+
+  it('sends the time zone with them, so the hour is the reader’s', async () => {
+    const sent: unknown[] = []
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      sent.push(JSON.parse(init.body as string))
+      return new Response(null, { status: 204 })
+    })
+    await setReminders({ emailOn: true, hour: 19 })
+    await setReminders({ emailOn: false })
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(sent).toEqual([{ emailOn: true, hour: 19, timeZone }, { emailOn: false }])
   })
 })
 

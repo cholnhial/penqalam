@@ -5,11 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,10 +23,16 @@ type Message struct {
 	Subject string
 	Text    string
 	HTML    string
+	Headers map[string]string // more headers; ASCII, no line breaks
 }
 
 // Bytes encodes the message as multipart/alternative (plain text first, HTML preferred).
 func (m *Message) Bytes(now time.Time) ([]byte, error) {
+	for k, v := range m.Headers {
+		if strings.ContainsAny(k+v, "\r\n") {
+			return nil, fmt.Errorf("mail: header %q has a line break", k)
+		}
+	}
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	for _, part := range []struct{ contentType, content string }{
@@ -62,6 +70,9 @@ func (m *Message) Bytes(now time.Time) ([]byte, error) {
 	// and verify/reset links must go straight to us. Other providers ignore these.
 	header("X-Mailjet-TrackOpen", "0")
 	header("X-Mailjet-TrackClick", "0")
+	for _, k := range slices.Sorted(maps.Keys(m.Headers)) {
+		header(k, m.Headers[k])
+	}
 	header("Content-Type", `multipart/alternative; boundary="`+mw.Boundary()+`"`)
 	out.WriteString("\r\n")
 	out.Write(body.Bytes())
