@@ -8,6 +8,7 @@ import {
   libraryCard,
   loadDraft,
   progress,
+  reviewLine,
   sections,
   saveDraft,
   setReminders,
@@ -224,6 +225,14 @@ describe('the books screen', () => {
     expect(bookLine(undefined, 31, true)).toBe('31 highlights')
     expect(bookLine(status({ inReview: false, ideas: 8, holding: 2 }), 31, false)).toBe('8 ideas kept from before')
     expect(bookLine(status({ inReview: false, ready: 4 }), 1, false)).toBe('1 highlight')
+  })
+
+  it('says how a book is going on its own page, once it has been in review', () => {
+    expect(reviewLine(status({ ideas: 14, holding: 9 }), 40, false)).toBe('In review: 14 ideas · 9 holding')
+    expect(reviewLine(status({ waiting: 5 }), 5, true)).toBe('In review: getting ideas ready…')
+    expect(reviewLine(status({ inReview: false, ideas: 8 }), 31, false)).toBe('Not in review: 8 ideas kept from before')
+    expect(reviewLine(status({ inReview: false, ready: 4 }), 31, false)).toBe('')
+    expect(reviewLine(undefined, 31, false)).toBe('')
   })
 
   const book = (id: number, title: string, author = 'A. Writer', highlightCount = 1) => ({ id, title, authors: [author], highlightCount })

@@ -5,6 +5,7 @@ import captureHighlight from './shots/capture-highlight.webp'
 import scanCard from './shots/scan-card.webp'
 import captureRead from './shots/capture-read.webp'
 import captureLift from './shots/capture-lift.webp'
+import reviewMarked from './shots/review-marked.webp'
 import pageSearch from './shots/page-search.webp'
 import settingsReader from './shots/settings-reader.webp'
 
@@ -75,6 +76,17 @@ export const units: Unit[] = [
       'One that runs over the page? Photograph the next, and Penqalam joins the two into one.',
     ],
     art: { kind: 'shot', src: captureLift, alt: 'A captured page in Penqalam with three passages lifted from the paper, highlighted in green, yellow and pink', tint: 'yellow' },
+  },
+  {
+    id: 'remember',
+    label: 'Remember what you read',
+    kind: 'feature',
+    title: 'Remember what you read',
+    body: [
+      'A few questions a day about the lines you kept. Answer in your own words, and Penqalam shows what you had, what you missed and the passage itself.',
+      'Each idea comes back as it starts to fade. You choose the books, and nothing goes to the AI until you do.',
+    ],
+    art: { kind: 'shot', src: reviewMarked, alt: 'An answer marked in Penqalam: Partly, with what was missing, the reader’s own answer, and the highlighted passage from Walden', tint: 'qalam' },
   },
   {
     id: 'search-the-page',

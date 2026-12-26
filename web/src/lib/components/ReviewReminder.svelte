@@ -32,27 +32,33 @@
     section?.scrollIntoView() // from the link in the email
   })
 
-  /** Shows the change at once, and takes it back if it can't be saved. */
+  /**
+   * Shows the change at once, and takes it back if it can't be saved. Changes are saved in the
+   * order they're made: the arrow keys can go through several hours quickly.
+   */
+  let saving: Promise<unknown> = Promise.resolve()
   async function change(to: { emailOn?: boolean; hour?: number; hideOffer?: boolean }) {
-    if (!settings || busy) return false
+    if (!settings) return false
     const before = settings
     const { hideOffer: _, ...shown } = to
     settings = { ...before, ...shown, paused: false }
-    busy = true
+    const save = saving.then(() => setReminders(to))
+    saving = save.catch(() => {})
     try {
-      await setReminders(to)
+      await save
       return true
     } catch (e) {
-      settings = before
+      settings = await getReminders().catch(() => before) // what was really saved
       if (!relogin(e)) toast.error(errorMessage(e))
       return false
-    } finally {
-      busy = false
     }
   }
 
   async function answer(yes: boolean) {
-    if (!(await change(yes ? { emailOn: true, hour: settings?.hour } : { hideOffer: true }))) return
+    busy = true
+    const saved = await change(yes ? { emailOn: true, hour: settings?.hour } : { hideOffer: true })
+    busy = false
+    if (!saved) return
     answered = yes ? 'yes' : 'no'
     await tick()
     reply?.focus() // the buttons are gone

@@ -358,7 +358,7 @@
   .toc button:hover .toc-label { text-decoration: underline; text-underline-offset: 0.22em; text-decoration-thickness: 1.5px; }
   .toc-folio { font-family: var(--font-serif); color: var(--pg-muted); font-variant-numeric: oldstyle-nums; }
   .toc-hint { margin: 2.5cqh 0 0; font-size: max(0.875rem, 2.7cqi); line-height: 1.5; color: var(--pg-muted); }
-  .single .toc button { padding: 0.4em 0; }
+  .single .toc button { padding: 0.32em 0; }
 
   /* Privacy and Terms. */
   .legal h3 {

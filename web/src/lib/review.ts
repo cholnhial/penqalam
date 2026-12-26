@@ -153,6 +153,13 @@ export function bookLine(s: BookStatus | undefined, highlightCount: number, prep
   return highlightCount ? 'Nothing to ask about yet' : 'No highlights yet'
 }
 
+/** The same line on the book's own page; '' for a book with nothing to show from Review. */
+export function reviewLine(s: BookStatus | undefined, highlightCount: number, preparing: boolean): string {
+  if (!s || (!s.inReview && !s.ideas)) return ''
+  const line = bookLine(s, highlightCount, preparing)
+  return (s.inReview ? 'In review: ' : 'Not in review: ') + line[0].toLowerCase() + line.slice(1)
+}
+
 type Listed = { id: number; title: string; authors: string[]; highlightCount: number }
 
 /** The books whose title or author has every word of q. */

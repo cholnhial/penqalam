@@ -25,7 +25,7 @@
   import { byline, deleteBook, details, getBook, type Book } from '$lib/books'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
   import { deleteHighlight, listHighlights, pagesLabel, updateHighlight, type Highlight } from '$lib/highlights'
-  import { getReview, toggleBook } from '$lib/review'
+  import { getShelf, reviewLine, toggleBook, type Shelf } from '$lib/review'
   import { highlightEdge, highlightName } from '$lib/highlightColor'
 
   let book = $state<Book | null>(null)
@@ -77,18 +77,21 @@
   })
   const count = $derived(hls ? hls.length : (book?.highlightCount ?? 0))
 
-  // Whether the book is in review; null until known, and when it can't be.
-  let inReview = $state<boolean | null>(null)
+  // The books in review; null until known, and when it can't be.
+  let shelf = $state<Shelf | null>(null)
+  const status = $derived(shelf?.books.find((b) => b.bookId === id))
+  const inReview = $derived(shelf && (status?.inReview ?? false))
   let togglingReview = $state(false)
   $effect(() => {
     const want = id
-    inReview = null
-    if (!Number.isInteger(want) || want <= 0) return
-    getReview().then(
-      (r) => want === id && (inReview = r.bookIds.includes(want)),
+    shelf = null
+    if (Number.isInteger(want) && want > 0) loadShelf(want)
+  })
+  const loadShelf = (want: number) =>
+    getShelf().then(
+      (s) => want === id && (shelf = s),
       () => {},
     )
-  })
   async function toggleReview(on: boolean) {
     if (!book || togglingReview) return
     const b = book
@@ -97,7 +100,7 @@
       const r = await toggleBook(b.id, on)
       // The first time, the reader is told what goes to the AI before anything does.
       if (!r) return void (await goto(`/review?choose=${b.id}`))
-      if (b.id === id) inReview = r.bookIds.includes(b.id)
+      await loadShelf(b.id)
       toast(on ? `You’ll be asked about "${b.title}".` : `"${b.title}" is out of review. Its progress is kept.`)
     } catch (e) {
       toast.error(errorMessage(e))
@@ -283,6 +286,11 @@
       {#if book.subtitle}<p class="mt-1 font-serif text-lg text-muted-foreground">{book.subtitle}</p>{/if}
       {#if book.authors.length}<p class="mt-3 text-base">{byline(book.authors)}</p>{/if}
       {#if details(book)}<p class="mt-1 text-sm text-muted-foreground">{details(book)}</p>{/if}
+      {#if reviewLine(status, count, shelf?.preparing ?? false)}
+        <a href="/review/books" class="mt-1 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-primary underline-offset-4 hover:underline" data-testid="review-line">
+          <Brain class="size-4 shrink-0" />{reviewLine(status, count, shelf?.preparing ?? false)}
+        </a>
+      {/if}
       {#if book.infoMissing}
         <p class="mt-3 text-sm text-muted-foreground">
           Added by hand while book search was down.

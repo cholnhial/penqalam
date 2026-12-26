@@ -109,6 +109,26 @@ The server keeps only the highlight: no page photo and no page text. The open pa
 API (`/api/…`, signed in): `GET books/{id}/highlights` (sorted by page, then by time), `POST books/{id}/highlights` (`{text, pageNumber, engine, color?}` → 201; `color` is yellow, green, blue, pink, orange or purple, for a lifted highlight), `PATCH highlights/{id}` (`{text?, pageNumber?, note?}`), `DELETE highlights/{id}` (204).
 Text is 1–5,000 characters, the page number up to 20 and the note up to 5,000 (`400 invalid`). Another reader's book or highlight is `404 not_found`. Writes are limited to 120 per reader, refilled at 2 a second (`429`). Deleting a book deletes its highlights; `GET books` and `GET books/{id}` report `highlightCount`.
 
+## Review
+A few questions a day about the highlights in the books a reader puts in review (`internal/review`,
+`web/src/lib/review.ts`). The AI picks the ideas worth recalling and asks about them, the reader
+answers in their own words, and the AI marks the answer against the passage: got it, partly or
+missed. FSRS-6 decides when each idea comes back, at about a 90% chance it's still remembered.
+
+- **A day** is at most 5 questions, 3 of them new, in the reader's time zone. Missed ones are asked
+  once more at the end.
+- **What's sent:** nothing until the reader chooses books. Then those books' highlights, notes,
+  titles and authors, and the answers they write, go through OpenRouter, on the community key while
+  it has credit (30 review calls a reader a day), else on the reader's own key.
+- **What's kept:** ideas, questions, marks and the schedule. Answers never are, and neither answers
+  nor passages are logged.
+- **Reminders** are optional; see [Email](#email).
+
+API (`/api/review…`, signed in): `GET` (today at a glance), `GET|PUT books`,
+`GET books/{id}/stopped`, `GET session` (`?more=1` for another round),
+`POST questions/{id}/answer|mark|retry`, `PATCH ideas/{id}` (`{dropped}`), `GET|PUT settings`.
+`POST unsubscribe?token=…` needs no sign-in.
+
 ## The book (landing page)
 Signed-out visitors to `/` get the Penqalam book: the landing page drawn as a book whose pages
 turn in 3D (two-page spreads on a wide screen, one page at a time on a phone; drag, scroll, arrow
