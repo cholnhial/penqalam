@@ -343,3 +343,53 @@ func TestPerDay(t *testing.T) {
 		}
 	}
 }
+
+// While the mail server can't be reached nothing is used up, and the next round tries again.
+func TestReminderUnavailable(t *testing.T) {
+	for name, ignored := range map[string]int{"daily": 0, "weekly": 4} {
+		h := newHarness(t)
+		h.reader("a", 1)
+		h.reader("b", 1)
+		before := h.svc.now().Add(-8 * 24 * time.Hour).Unix()
+		h.db.Exec(`UPDATE review_settings SET ignored = ?, emailed_at = ?`, ignored, before)
+		h.post.err = fmt.Errorf("%w: dial", mail.ErrUnavailable)
+		h.round()
+		if h.post.tries != 1 {
+			t.Errorf("%s: %d tries in the round", name, h.post.tries)
+		}
+		if n := h.count(`SELECT count(*) FROM review_settings WHERE ignored = ? AND emailed_at = ?`, ignored, before); n != 2 {
+			t.Errorf("%s: %d of 2 readers as before", name, n)
+		}
+		if n := h.count(`SELECT COALESCE(sum(sent), 0) FROM review_emails`); n != 0 {
+			t.Errorf("%s: %d counted for the day", name, n)
+		}
+		h.post.err = nil
+		h.later(15 * time.Minute)
+		h.round()
+		if got := h.post.to(); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("%s: next round sent %v", name, got)
+		}
+	}
+}
+
+// Where clocks go forward at midnight, the day starts at 1 am.
+func TestReminderDayStartsLate(t *testing.T) {
+	for zone, day := range map[string]string{"Africa/Cairo": "2027-05-01", "Asia/Beirut": "2027-03-29", "UTC": "2027-05-01"} {
+		at, err := time.ParseInLocation("2006-01-02 15:04", day+" 08:05", location(zone))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := reminded{zone: zone, hour: 8, emailedAt: at.AddDate(0, 0, -1).Unix()}
+		if !r.due(at) {
+			t.Errorf("%s: not due the day after", zone)
+		}
+		r.emailedAt = at.Add(-time.Minute).Unix()
+		if r.due(at) {
+			t.Errorf("%s: due twice in a day", zone)
+		}
+		r.ignored, r.emailedAt = 3, at.AddDate(0, 0, -6).Unix()
+		if r.due(at) || !r.due(at.AddDate(0, 0, 1)) {
+			t.Errorf("%s: weekly should be 7 days", zone)
+		}
+	}
+}

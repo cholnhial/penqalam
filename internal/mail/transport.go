@@ -23,6 +23,10 @@ type Transport interface {
 	Send(ctx context.Context, from, to string, msg []byte) error
 }
 
+// ErrUnavailable means the relay failed before a recipient was named: nothing was delivered, and
+// nothing would be to anyone else, so it's safe to try again later.
+var ErrUnavailable = errors.New("mail server unavailable")
+
 // SMTP sends through an SMTP relay (Mailjet). Port 587 upgrades with STARTTLS, which is
 // required: credentials are never sent in the clear. Port 465 uses implicit TLS.
 type SMTP struct {
@@ -31,6 +35,8 @@ type SMTP struct {
 	Username string
 	Password string
 	Timeout  time.Duration // whole conversation; default 30s
+
+	tls *tls.Config // tests: a server with its own certificate
 }
 
 func (s SMTP) Send(ctx context.Context, from, to string, msg []byte) error {
@@ -43,11 +49,14 @@ func (s SMTP) Send(ctx context.Context, from, to string, msg []byte) error {
 
 	addr := net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
 	tlsConfig := &tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}
+	if s.tls != nil {
+		tlsConfig = s.tls
+	}
 
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return fmt.Errorf("smtp dial %s: %w", addr, err)
+		return fmt.Errorf("%w: smtp dial %s: %w", ErrUnavailable, addr, err)
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
@@ -59,25 +68,25 @@ func (s SMTP) Send(ctx context.Context, from, to string, msg []byte) error {
 	c, err := smtp.NewClient(conn, s.Host)
 	if err != nil {
 		conn.Close()
-		return fmt.Errorf("smtp greeting: %w", err)
+		return fmt.Errorf("%w: smtp greeting: %w", ErrUnavailable, err)
 	}
 	defer c.Close()
 
 	if s.Port != 465 {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
-			return errors.New("smtp: server does not offer STARTTLS")
+			return fmt.Errorf("%w: smtp: server does not offer STARTTLS", ErrUnavailable)
 		}
 		if err := c.StartTLS(tlsConfig); err != nil {
-			return fmt.Errorf("smtp starttls: %w", err)
+			return fmt.Errorf("%w: smtp starttls: %w", ErrUnavailable, err)
 		}
 	}
 	if s.Username != "" {
 		if err := c.Auth(smtp.PlainAuth("", s.Username, s.Password, s.Host)); err != nil {
-			return fmt.Errorf("smtp auth: %w", err)
+			return fmt.Errorf("%w: smtp auth: %w", ErrUnavailable, err)
 		}
 	}
 	if err := c.Mail(from); err != nil {
-		return fmt.Errorf("smtp MAIL FROM: %w", err)
+		return fmt.Errorf("%w: smtp MAIL FROM: %w", ErrUnavailable, err)
 	}
 	if err := c.Rcpt(to); err != nil {
 		return fmt.Errorf("smtp RCPT TO: %w", err)
@@ -92,7 +101,8 @@ func (s SMTP) Send(ctx context.Context, from, to string, msg []byte) error {
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("smtp send: %w", err)
 	}
-	return c.Quit()
+	_ = c.Quit() // the server has the message; how it says goodbye doesn't matter
+	return nil
 }
 
 // Log writes emails to a writer instead of sending them. Used in development and whenever

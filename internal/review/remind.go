@@ -104,9 +104,10 @@ func (s *Service) remind(ctx context.Context) {
 		if today.DoneToday > 0 || len(today.Items) == 0 {
 			continue
 		}
-		day := s.now().UTC().Format(time.DateOnly)
+		now := s.now()
+		day := now.UTC().Format(time.DateOnly)
 		// Counted before it's sent, so a restart can't send it twice.
-		switch err := s.store.claimReminder(ctx, r, day, s.reminders.PerDay, s.now().Unix()); {
+		switch err := s.store.claimReminder(ctx, r, day, s.reminders.PerDay, now.Unix()); {
 		case errors.Is(err, errNotFound): // turned off a moment ago
 			continue
 		case errors.Is(err, errFull):
@@ -122,6 +123,13 @@ func (s *Service) remind(ctx context.Context) {
 		}
 		if err := s.sendReminder(ctx, r, today); err != nil {
 			failed++
+			if errors.Is(err, mail.ErrUnavailable) { // nobody else's would go either: the next round tries again
+				log.Printf("review: reminders wait: %s", address.ReplaceAllString(err.Error(), "[address]"))
+				if err := s.store.unclaimReminder(context.WithoutCancel(ctx), r, day, now.Unix()); err != nil {
+					log.Printf("review: reminder for reader %d: %v", r.userID, err)
+				}
+				break
+			}
 			// Mail servers quote the address in their answers.
 			log.Printf("review: reminder for reader %d not sent: %s", r.userID, address.ReplaceAllString(err.Error(), "[address]"))
 			if err := s.store.unsentReminder(context.WithoutCancel(ctx), r.userID); err != nil {
@@ -206,9 +214,14 @@ func (r reminded) due(now time.Time) bool {
 	if r.ignored >= dailyUntil {
 		gap = 7
 	}
-	today, _ := dayBounds(now, r.zone)
-	last, _ := dayBounds(time.Unix(r.emailedAt, 0), r.zone)
-	return !last.AddDate(0, 0, gap).After(today)
+	return !date(time.Unix(r.emailedAt, 0), r.zone).AddDate(0, 0, gap).After(date(now, r.zone))
+}
+
+// date is the reader's calendar date, to count days by: where clocks change at midnight, a day
+// can start at 1 am.
+func date(t time.Time, zone string) time.Time {
+	y, m, d := t.In(location(zone)).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 var errFull = errors.New("review: today's reminders are sent")
@@ -268,7 +281,24 @@ func changed(res sql.Result, err error) error {
 	return nil
 }
 
-// unsentReminder: one that never arrived wasn't ignored.
+// unclaimReminder takes back a claim made at now, for a reminder that certainly wasn't sent.
+func (s store) unclaimReminder(ctx context.Context, r reminded, day string, now int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE review_settings SET emailed_at = ?, ignored = max(ignored - 1, 0)
+		WHERE user_id = ? AND emailed_at = ?`, r.emailedAt, r.userID, now); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE review_emails SET sent = max(sent - 1, 0) WHERE day = ?`, day); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// unsentReminder: one that may not have arrived wasn't ignored. It isn't tried again that day.
 func (s store) unsentReminder(ctx context.Context, userID int64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE review_settings SET ignored = max(ignored - 1, 0) WHERE user_id = ?`, userID)
 	return err

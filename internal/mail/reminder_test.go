@@ -121,3 +121,12 @@ func TestExtraHeaders(t *testing.T) {
 		t.Fatal("a header with a line break was sent")
 	}
 }
+
+// Outlook for Windows ignores max-width and a link's padding.
+func TestOutlook(t *testing.T) {
+	html := render(t, reminder("Why?")).HTML
+	open, end := strings.Index(html, `<!--[if mso]><table role="presentation" width="520"`), strings.LastIndex(html, "</table><![endif]-->")
+	if open < 0 || end < open || !strings.Contains(html, "mso-padding-alt:12px 16px") {
+		t.Errorf("no fixed column or button padding for Outlook:\n%s", html)
+	}
+}

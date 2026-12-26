@@ -1,7 +1,7 @@
 // Review: a few questions a day about the books a reader chose, answered in their own words.
 // The server picks and marks (internal/review); this is its API, today's session as plain data,
 // and the answer being written, which survives a reload.
-import { api } from './api'
+import { api, ApiError } from './api'
 import { fold, queryWords } from './marks'
 
 export type Mark = 'missed' | 'partly' | 'got_it'
@@ -85,8 +85,17 @@ export const setReviewBooks = (bookIds: number[]) => api<Overview>('PUT', '/revi
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 export const sendTimeZone = () => api('PUT', '/review/settings', { timeZone: timeZone() })
 export const getReminders = () => api<Reminders>('GET', '/review/settings')
-export const setReminders = (change: { emailOn?: boolean; hour?: number; hideOffer?: boolean }) =>
-  api('PUT', '/review/settings', change.emailOn ? { ...change, timeZone: timeZone() } : change)
+/** `zoneKnown` is false when the server doesn't know this device's time zone, so the hour may be off. */
+export async function setReminders(change: { emailOn?: boolean; hour?: number; hideOffer?: boolean }): Promise<{ zoneKnown: boolean }> {
+  try {
+    await api('PUT', '/review/settings', change.emailOn ? { ...change, timeZone: timeZone() } : change)
+    return { zoneKnown: true }
+  } catch (e) {
+    if (!(e instanceof ApiError && e.code === 'bad_time_zone')) throw e
+    await api('PUT', '/review/settings', change)
+    return { zoneKnown: false }
+  }
+}
 /** Turns reminders off with the link in one, signed in or not. */
 export const unsubscribe = (token: string) => api('POST', `/review/unsubscribe?token=${encodeURIComponent(token)}`)
 export const getSession = (more = false) => api<Session>('GET', `/review/session${more ? '?more=1' : ''}`)

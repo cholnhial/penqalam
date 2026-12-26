@@ -168,7 +168,7 @@ export const units: Unit[] = [
           heading: 'What we keep',
           text: [
             'Your email address and a one-way hash of your password (argon2id). The books you add, your highlights, notes and page numbers, how you’ve chosen to read pages, and counts of what you’ve used of the free AI today.',
-            'If you use Review: the books you chose, the ideas and questions made from your highlights, how well you remembered each one and when, and your time zone. If you ask for reminders, also the hour you chose and when the last one was sent.',
+            'If you use Review: the books you chose, the ideas and questions made from your highlights, how well you remembered each one and when, and your time zone. Also whether you’ve answered our offer of reminders and, if you ask for them, the hour you chose, when the last one was sent and how many have gone since your last review.',
             'If you add an OpenRouter key, it’s stored encrypted, and only its last four characters are ever shown.',
           ],
         },

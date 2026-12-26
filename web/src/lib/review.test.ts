@@ -106,6 +106,22 @@ describe('reminders', () => {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     expect(sent).toEqual([{ emailOn: true, hour: 19, timeZone }, { emailOn: false }])
   })
+
+  it('saves them without a time zone the server doesn’t know, and says so', async () => {
+    const sent: Record<string, unknown>[] = []
+    let code = 'bad_time_zone'
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string)
+      sent.push(body)
+      return body.timeZone ? new Response(JSON.stringify({ error: code, message: 'No.' }), { status: 400 }) : new Response(null, { status: 204 })
+    })
+    expect(await setReminders({ emailOn: true, hour: 8 })).toEqual({ zoneKnown: false })
+    expect(sent[1]).toEqual({ emailOn: true, hour: 8 })
+    expect(await setReminders({ emailOn: false })).toEqual({ zoneKnown: true })
+    code = 'invalid'
+    await expect(setReminders({ emailOn: true })).rejects.toThrow('No.')
+    expect(sent.length).toBe(4)
+  })
 })
 
 describe('what to do with a session', () => {

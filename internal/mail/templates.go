@@ -61,7 +61,7 @@ func LoadTemplates(baseURL string) (*Templates, error) {
 }
 
 func loadTemplates(fsys fs.FS, dir string, site Site) (*Templates, error) {
-	layout, err := htmltemplate.New("layout.html").Funcs(htmltemplate.FuncMap{"dict": dict}).ParseFS(fsys, path.Join(dir, "layout.html"))
+	layout, err := htmltemplate.New("layout.html").Funcs(htmltemplate.FuncMap{"dict": dict, "outlook": outlook}).ParseFS(fsys, path.Join(dir, "layout.html"))
 	if err != nil {
 		return nil, fmt.Errorf("mail layout: %w", err)
 	}
@@ -126,6 +126,18 @@ func (t *Templates) Render(name string, data any) (Rendered, error) {
 		Text:    strings.TrimSpace(text.String()) + "\n",
 		HTML:    html.String(),
 	}, nil
+}
+
+// outlook wraps fixed markup so that only Outlook for Windows reads it: it ignores max-width, so
+// it needs a table with a width. html/template drops comments written in a template.
+func outlook(markup string) (htmltemplate.HTML, error) {
+	switch markup {
+	case "open":
+		return `<!--[if mso]><table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->`, nil
+	case "close":
+		return `<!--[if mso]></td></tr></table><![endif]-->`, nil
+	}
+	return "", fmt.Errorf("outlook: %q", markup)
 }
 
 // dict builds a map from alternating keys and values, so a template can pass several

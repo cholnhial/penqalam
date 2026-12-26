@@ -197,7 +197,8 @@ was sent, in the footer).
 it, at their hour and only on days with something to review and nothing reviewed yet. After 3
 without a review they turn weekly, and after 4 weekly ones they pause until the next review.
 `REVIEW_EMAILS_PER_DAY` is the limit across all readers. The default suits Mailjet's free plan (200
-emails a day); when the log says the day's reminders ran out, move to a bigger plan and raise it.
+emails a day); when the log says the day's reminders ran out, move to a bigger plan and raise it, ideally before then: readers whose hour comes early in the UTC
+day are served first, so the same people would miss out each day.
 
 Send yourself a test email with the current settings:
 

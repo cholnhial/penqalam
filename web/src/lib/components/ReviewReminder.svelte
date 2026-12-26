@@ -45,7 +45,8 @@
     const save = saving.then(() => setReminders(to))
     saving = save.catch(() => {})
     try {
-      await save
+      const { zoneKnown } = await save
+      if (!zoneKnown) toast('We don’t know this device’s time zone, so the email may come at a different hour.')
       return true
     } catch (e) {
       settings = await getReminders().catch(() => before) // what was really saved
