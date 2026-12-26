@@ -2,6 +2,7 @@
 // The server picks and marks (internal/review); this is its API, today's session as plain data,
 // and the answer being written, which survives a reload.
 import { api } from './api'
+import { fold, queryWords } from './marks'
 
 export type Mark = 'missed' | 'partly' | 'got_it'
 
@@ -44,6 +45,25 @@ export type Session = {
 
 export type Marked = { mark: Mark; feedback: string }
 
+/** How a book in review, or one with ideas from an earlier time, is going. */
+export type BookStatus = {
+  bookId: number
+  inReview: boolean
+  /** Highlights the AI hasn't looked at yet. */
+  waiting: number
+  /** Ideas never asked about. */
+  ready: number
+  /** Ideas asked about, and of those the ones that come back in three weeks or more. */
+  ideas: number
+  holding: number
+  /** Ideas the reader asked not to be asked about. */
+  stopped: number
+}
+export type Shelf = { books: BookStatus[]; preparing: boolean; failed: boolean }
+export type StoppedIdea = { ideaId: number; passage: string; pageNumber: string }
+
+export const getShelf = () => api<Shelf>('GET', '/review/books')
+export const listStopped = async (bookId: number) => (await api<{ ideas: StoppedIdea[] }>('GET', `/review/books/${bookId}/stopped`)).ideas
 export const getReview = () => api<Overview>('GET', '/review')
 /** Replaces the whole set of books in review. */
 export const setReviewBooks = (bookIds: number[]) => api<Overview>('PUT', '/review/books', { bookIds })
@@ -62,11 +82,11 @@ export const setDropped = (ideaId: number, dropped: boolean) => api('PATCH', `/r
 /**
  * Puts one book in review, or takes it out, leaving the others as the server has them now.
  * Null, with nothing sent, when review was never started: the reader hasn't yet been told what
- * goes to the AI, so they start at /review.
+ * goes to the AI, so they start at /review. `agreed`: they have, and this page has said so.
  */
-export async function toggleBook(id: number, on: boolean): Promise<Overview | null> {
+export async function toggleBook(id: number, on: boolean, agreed = false): Promise<Overview | null> {
   const now = await getReview()
-  if (on && !now.started) return null
+  if (on && !now.started && !agreed) return null
   const others = now.bookIds.filter((b) => b !== id)
   return setReviewBooks(on ? [...others, id] : others)
 }
@@ -99,6 +119,37 @@ export function advance(r: Run, { mark, dropped }: { mark: Mark | null; dropped:
 }
 
 export const progress = (r: Run) => (r.items.length ? `${r.at} of ${r.total}` : r.retry.length ? 'Once more' : '')
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** One quiet line about a book on the books screen. */
+export function bookLine(s: BookStatus | undefined, highlightCount: number, preparing: boolean): string {
+  if (!s?.inReview) return s?.ideas ? `${count(s.ideas, 'idea')} kept from before` : count(highlightCount, 'highlight')
+  if (s.ideas) return count(s.ideas, 'idea') + (s.holding ? ` · ${s.holding} holding` : '')
+  if (s.ready) return `${count(s.ready, 'idea')} ready`
+  if (s.waiting) return preparing ? 'Getting ideas ready…' : 'Waiting its turn'
+  return highlightCount ? 'Nothing to ask about yet' : 'No highlights yet'
+}
+
+type Listed = { id: number; title: string; authors: string[]; highlightCount: number }
+
+/** The books whose title or author has every word of q. */
+export function findBooks<B extends Listed>(books: B[], q: string): B[] {
+  const words = queryWords(q)
+  return books.filter((b) => {
+    const text = fold([b.title, ...b.authors].join(' '))
+    return words.every((w) => text.includes(w))
+  })
+}
+
+/** Books being learned, by title, then the others that have highlights, in the Library's order. */
+export function sections<B extends Listed>(books: B[], learning: number[], q: string): { learning: B[]; others: B[] } {
+  const found = findBooks(books, q)
+  return {
+    learning: found.filter((b) => learning.includes(b.id)).sort((a, b) => a.title.localeCompare(b.title)),
+    others: found.filter((b) => !learning.includes(b.id) && b.highlightCount > 0),
+  }
+}
 
 const questions = (n: number) => (n === 1 ? '1 question' : `${n} questions`)
 

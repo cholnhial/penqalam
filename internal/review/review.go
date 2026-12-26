@@ -59,7 +59,9 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		}))
 	}
 	mux.HandleFunc("GET /api/review", user(s.handleGet))
+	mux.HandleFunc("GET /api/review/books", user(s.handleShelf))
 	mux.HandleFunc("PUT /api/review/books", write(s.handleBooks))
+	mux.HandleFunc("GET /api/review/books/{id}/stopped", user(s.handleStopped))
 	mux.HandleFunc("PUT /api/review/settings", write(s.handleSettings))
 	mux.HandleFunc("GET /api/review/session", user(s.handleSession))
 	mux.HandleFunc("POST /api/review/questions/{id}/answer", write(s.handleAnswer))

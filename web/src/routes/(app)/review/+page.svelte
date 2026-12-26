@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
   import { page } from '$app/state'
-  import { afterNavigate, replaceState } from '$app/navigation'
+  import { afterNavigate, goto, replaceState } from '$app/navigation'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+  import LibraryBig from '@lucide/svelte/icons/library-big'
   import LoaderCircle from '@lucide/svelte/icons/loader-circle'
   import ReviewBooks from '$lib/components/ReviewBooks.svelte'
   import ReviewQuestion from '$lib/components/ReviewQuestion.svelte'
@@ -29,7 +30,7 @@
   type View =
     | { kind: 'loading' }
     | { kind: 'error'; message: string }
-    | { kind: 'choose'; books: Book[]; review: Overview; suggested: number | null }
+    | { kind: 'choose'; books: Book[]; suggested: number | null }
     | { kind: 'preparing' }
     | { kind: 'asking' }
     | { kind: 'end'; done: boolean; failed: boolean; more: Session | null }
@@ -90,7 +91,9 @@
     attempt(async (mine) => {
       view = { kind: 'loading' }
       const [review, { books }] = await Promise.all([getReview(), listBooks()])
-      if (mine()) view = { kind: 'choose', books, review, suggested }
+      if (!mine()) return
+      if (review.started) return void goto('/review/books', { replaceState: true }) // only the first choice is made here
+      view = { kind: 'choose', books, suggested }
     })
 
   const chosen = (review: Overview) => (review.started ? attempt(async (mine) => ((view = { kind: 'loading' }), today(mine))) : choose())
@@ -142,9 +145,14 @@
   <Button href="/library" variant="ghost" class="-ml-3 h-11 gap-2 px-3 text-muted-foreground">
     <ArrowLeft class="size-4" /> Library
   </Button>
-  {#if view.kind === 'asking'}
-    <p class="text-sm text-muted-foreground tabular-nums" data-testid="progress">{progress(run)}</p>
-  {/if}
+  <div class="flex items-center gap-3">
+    {#if view.kind === 'asking'}
+      <p class="text-sm text-muted-foreground tabular-nums" data-testid="progress">{progress(run)}</p>
+    {/if}
+    {#if view.kind !== 'choose'}
+      <Button href="/review/books" variant="ghost" class="-mr-3 h-11 gap-2 px-3 text-muted-foreground"><LibraryBig class="size-4" /> Books</Button>
+    {/if}
+  </div>
 </div>
 
 {#if view.kind === 'loading'}
@@ -157,7 +165,7 @@
     <Button variant="outline" class="mt-4 h-11 px-5" onclick={start}>Try again</Button>
   </div>
 {:else if view.kind === 'choose'}
-  <ReviewBooks books={view.books} review={view.review} suggested={view.suggested} onsaved={chosen} oncancel={start} />
+  <ReviewBooks books={view.books} suggested={view.suggested} onsaved={chosen} />
 {:else if view.kind === 'preparing'}
   <div class="mt-16 text-center" role="status">
     <LoaderCircle class="mx-auto size-7 animate-spin text-primary" />
@@ -189,7 +197,6 @@
       {#if more}
         <Button variant="outline" class="h-11 px-5 text-base" onclick={() => begin(more, true)}>{more.items.length} more</Button>
       {/if}
-      <Button variant="ghost" class="h-11 px-4 text-base text-muted-foreground" onclick={() => choose()}>Choose books</Button>
     </div>
   </div>
 {/if}

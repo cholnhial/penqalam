@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   advance,
+  bookLine,
   clearDraft,
   currentItem,
   libraryCard,
   loadDraft,
   progress,
+  sections,
   saveDraft,
   startRun,
   toggleBook,
   whatNow,
+  type BookStatus,
   type Item,
   type Overview,
   type Session,
@@ -156,9 +159,54 @@ describe('putting a book in review', () => {
     expect(puts).toEqual([[1, 2, 3], [2, 3]])
   })
 
+  it('can bring the last book back once the reader has agreed', async () => {
+    const puts = server([3])
+    await toggleBook(3, false)
+    expect((await toggleBook(3, true, true))?.bookIds).toEqual([3])
+    expect(puts).toEqual([[], [3]])
+  })
+
   it('sends nothing before the reader has seen what is sent', async () => {
     const puts = server([])
     expect(await toggleBook(3, true)).toBeNull()
     expect(puts).toEqual([])
+  })
+})
+
+describe('the books screen', () => {
+  const status = (o: Partial<BookStatus> = {}): BookStatus => ({ bookId: 1, inReview: true, waiting: 0, ready: 0, ideas: 0, holding: 0, stopped: 0, ...o })
+
+  it('says in a line how a book is going', () => {
+    expect(bookLine(status({ ideas: 14, holding: 9, ready: 3 }), 40, false)).toBe('14 ideas · 9 holding')
+    expect(bookLine(status({ ideas: 1 }), 40, true)).toBe('1 idea')
+    expect(bookLine(status({ ready: 6, waiting: 30 }), 40, true)).toBe('6 ideas ready')
+    expect(bookLine(status({ waiting: 5 }), 5, true)).toBe('Getting ideas ready…')
+    expect(bookLine(status({ waiting: 5 }), 5, false)).toBe('Waiting its turn')
+    expect(bookLine(status(), 5, false)).toBe('Nothing to ask about yet')
+    expect(bookLine(status(), 0, false)).toBe('No highlights yet')
+  })
+
+  it('says what is there, or kept, for a book not in review', () => {
+    expect(bookLine(undefined, 31, true)).toBe('31 highlights')
+    expect(bookLine(status({ inReview: false, ideas: 8, holding: 2 }), 31, false)).toBe('8 ideas kept from before')
+    expect(bookLine(status({ inReview: false, ready: 4 }), 1, false)).toBe('1 highlight')
+  })
+
+  const book = (id: number, title: string, author = 'A. Writer', highlightCount = 1) => ({ id, title, authors: [author], highlightCount })
+  const shelf = [book(1, 'Zen'), book(2, 'The Mind’s Eye', 'O. Sacks'), book(3, 'Empty', 'A. Writer', 0), book(4, 'Ants')]
+  const ids = (l: { id: number }[]) => l.map((b) => b.id)
+
+  it('puts books in review first, by title, and leaves out others with nothing to review', () => {
+    const s = sections(shelf, [1, 4], '')
+    expect([ids(s.learning), ids(s.others)]).toEqual([[4, 1], [2]])
+    expect(ids(sections(shelf, [3], '').learning)).toEqual([3])
+  })
+
+  it('finds by title or author, whatever the case or quotes', () => {
+    const find = (q: string) => ids([...sections(shelf, [1], q).learning, ...sections(shelf, [1], q).others])
+    expect(find("mind's")).toEqual([2])
+    expect(find('SACKS eye')).toEqual([2])
+    expect(find(' ')).toEqual([1, 2, 4])
+    expect(find('nowhere')).toEqual([])
   })
 })

@@ -98,7 +98,7 @@
       // The first time, the reader is told what goes to the AI before anything does.
       if (!r) return void (await goto(`/review?choose=${b.id}`))
       if (b.id === id) inReview = r.bookIds.includes(b.id)
-      toast(on ? `You’ll be asked about "${b.title}".` : `"${b.title}" is out of your review.`)
+      toast(on ? `You’ll be asked about "${b.title}".` : `"${b.title}" is out of review. Its progress is kept.`)
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {

@@ -3,7 +3,7 @@
 
 export type Part = { text: string; mark: boolean }
 
-const fold = (s: string) => s.toLowerCase().replace(/[’‘‛]/g, "'").replace(/[“”„]/g, '"')
+export const fold = (s: string) => s.toLowerCase().replace(/[’‘‛]/g, "'").replace(/[“”„]/g, '"')
 
 /** The distinct words of a query, folded. */
 export const queryWords = (q: string) => [...new Set(fold(q).split(/\s+/).filter(Boolean))]

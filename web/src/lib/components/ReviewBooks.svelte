@@ -1,41 +1,43 @@
 <script lang="ts">
-  // Which books to review. This is where a reader learns what goes to the AI, before anything does.
+  // The first choice of books. This is where a reader learns what goes to the AI, before anything
+  // does. After that, books are looked after at /review/books.
   import Highlighter from '@lucide/svelte/icons/highlighter'
   import Camera from '@lucide/svelte/icons/camera'
-  import ShieldCheck from '@lucide/svelte/icons/shield-check'
   import BookCover from './BookCover.svelte'
   import EmptyState from './EmptyState.svelte'
+  import ReviewSent from './ReviewSent.svelte'
   import { Button } from '$lib/components/ui/button'
+  import { Input } from '$lib/components/ui/input'
   import { errorMessage } from '$lib/api'
   import { byline, type Book } from '$lib/books'
   import { relogin } from '$lib/relogin'
-  import { setReviewBooks, type Overview } from '$lib/review'
+  import { findBooks, setReviewBooks, type Overview } from '$lib/review'
 
   let {
     books,
-    review,
     suggested = null,
     onsaved,
-    oncancel,
   }: {
     books: Book[]
-    review: Overview
     /** A book to start with ticked. */
     suggested?: number | null
     onsaved: (o: Overview) => void
-    oncancel: () => void
   } = $props()
 
-  const inReview = (id: number) => review.bookIds.includes(id)
-  const choices = $derived(books.filter((b) => b.highlightCount > 0 || inReview(b.id)))
+  const choices = $derived(books.filter((b) => b.highlightCount > 0))
+  let q = $state('')
+  const shown = $derived(findBooks(choices, q))
   // svelte-ignore state_referenced_locally (the starting choice)
-  let chosen = $state(books.filter((b) => inReview(b.id) || b.id === suggested).map((b) => b.id))
+  let chosen = $state(books.filter((b) => b.id === suggested && b.highlightCount > 0).map((b) => b.id))
   let saving = $state(false)
   let error = $state('')
 
+  // Not bind:group, which forgets the ticked books a search hides.
+  const tick = (id: number, on: boolean) => (chosen = on ? [...chosen, id] : chosen.filter((c) => c !== id))
+
   async function save(e: SubmitEvent) {
     e.preventDefault()
-    if (saving) return
+    if (saving || !chosen.length) return
     saving = true
     error = ''
     try {
@@ -56,51 +58,60 @@
     <Button href="/capture" class="mt-6 h-11 px-5 text-base"><Camera class="size-4" /> Capture a page</Button>
   </EmptyState>
 {:else}
-  <h1 class="mt-4 font-serif text-3xl leading-tight font-semibold text-balance">
-    {review.started ? 'Books in review' : 'Remember what you read'}
-  </h1>
+  <h1 class="mt-4 font-serif text-3xl leading-tight font-semibold text-balance">Remember what you read</h1>
   <p class="mt-3 text-muted-foreground">
     Up to five questions a day about what you highlighted. You answer in your own words, and each idea comes back as it starts to fade.
   </p>
 
-  <form class="mt-6" onsubmit={save}>
+  <div class="mt-1"><ReviewSent /></div>
+
+  <form class="mt-4" onsubmit={save}>
     <fieldset>
       <legend class="text-sm font-semibold">Which books do you want to remember?</legend>
-      <ul class="mt-2 divide-y rounded-xl border bg-card">
-        {#each choices as book (book.id)}
-          <li>
-            <label class="flex min-h-16 cursor-pointer items-center gap-4 px-4 py-3">
-              <span class="w-9 shrink-0" aria-hidden="true"><BookCover {book} size="S" /></span>
-              <span class="grid min-w-0 flex-1">
-                <span class="truncate font-serif text-lg font-medium">{book.title}</span>
-                <span class="truncate text-sm text-muted-foreground">
-                  {[byline(book.authors), highlights(book.highlightCount)].filter(Boolean).join(' · ')}
+      {#if choices.length > 5}
+        <Input
+          type="search"
+          class="mt-2 h-11 text-base"
+          placeholder="Find a book"
+          aria-label="Find a book by title or author"
+          bind:value={q}
+          onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && e.preventDefault()}
+        />
+      {/if}
+      {#if shown.length}
+        <ul class="mt-2 divide-y rounded-xl border bg-card">
+          {#each shown as book (book.id)}
+            <li>
+              <label class="flex min-h-16 cursor-pointer items-center gap-4 px-4 py-3">
+                <span class="w-9 shrink-0" aria-hidden="true"><BookCover {book} size="S" /></span>
+                <span class="grid min-w-0 flex-1">
+                  <span class="truncate font-serif text-lg font-medium">{book.title}</span>
+                  <span class="truncate text-sm text-muted-foreground">
+                    {[byline(book.authors), highlights(book.highlightCount)].filter(Boolean).join(' · ')}
+                  </span>
                 </span>
-              </span>
-              <input type="checkbox" bind:group={chosen} value={book.id} class="size-5 shrink-0 accent-primary" />
-            </label>
-          </li>
-        {/each}
-      </ul>
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(book.id)}
+                  onchange={(e) => tick(book.id, e.currentTarget.checked)}
+                  class="size-5 shrink-0 accent-primary"
+                />
+              </label>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="mt-4 text-muted-foreground">No books match.</p>
+      {/if}
     </fieldset>
 
-    <p class="mt-4 flex gap-3 rounded-lg bg-muted p-4 text-sm text-muted-foreground">
-      <ShieldCheck class="mt-0.5 size-4 shrink-0" />
-      <span>
-        Highlights and notes from the books you choose, with the books’ titles and authors, and the answers you write, are sent through
-        OpenRouter to an AI model, which writes the questions and marks your answers. It uses Penqalam’s free credit, or your own OpenRouter key,
-        if you saved one, when that isn’t available. Only providers that don’t keep or train on them are used. Penqalam keeps your marks, not your answers.
-      </span>
-    </p>
-
-    {#if error}<p class="mt-4 text-destructive" role="alert">{error}</p>{/if}
-    <div class="mt-6 flex gap-2">
-      <Button type="submit" class="h-11 px-5 text-base" disabled={saving || (!review.started && !chosen.length)}>
-        {saving ? 'Saving…' : review.started ? 'Save' : 'Start reviewing'}
+    <!-- Always in view, clear of the phone's bottom bar, however long the list. -->
+    <div class="sticky bottom-28 z-10 mt-4 rounded-xl border bg-card p-4 shadow-lg md:bottom-4">
+      <p class="text-sm text-muted-foreground">The highlights and notes in these books, and your answers, are sent to an AI that asks the questions and marks you.</p>
+      {#if error}<p class="mt-2 text-sm text-destructive" role="alert">{error}</p>{/if}
+      <Button type="submit" class="mt-3 h-11 px-5 text-base" disabled={saving || !chosen.length}>
+        {saving ? 'Saving…' : chosen.length > 1 ? `Start with ${chosen.length} books` : 'Start reviewing'}
       </Button>
-      {#if review.started}
-        <Button type="button" variant="ghost" class="h-11 px-4 text-base" onclick={oncancel}>Cancel</Button>
-      {/if}
     </div>
   </form>
 {/if}
