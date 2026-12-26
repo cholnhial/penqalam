@@ -216,7 +216,7 @@ the first run. The app listens on `127.0.0.1:8092` behind nginx.
 
 Repository setup: an environment named **Deployment** with the secrets `SSH_HOST`, `SSH_USER`
 (root, or a user that can manage systemd and nginx), `SSH_PRIVATE_KEY`, and `MAIL_HOST`,
-`MAIL_USERNAME`, `MAIL_PASSWORD`, `GOOGLE_BOOKS_API_KEY` (written to `/opt/penqalam/.env`, root-only). The variable `REVIEW_EMAILS_PER_DAY` is optional. DNS for
+`MAIL_USERNAME`, `MAIL_PASSWORD`, `GOOGLE_BOOKS_API_KEY` (written to `/opt/penqalam/.env`, root-only). `REVIEW_EMAILS_PER_DAY`, a variable or a secret, is optional. DNS for
 `penqalam.com` must point at the server before the first deploy; `www.penqalam.com` is added to
 the certificate on the first deploy after its DNS record exists.
 

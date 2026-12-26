@@ -238,9 +238,9 @@ jobs:
           OPENROUTER_COMMUNITY_API_KEY: ${{ secrets.OPENROUTER_COMMUNITY_API_KEY }}
           # Who may import from Kindle: emails with commas and no spaces, * for everyone, unset for nobody.
           KINDLE_IMPORT_USERS: ${{ secrets.KINDLE_IMPORT_USERS }}
-          # Review reminders a day, a repository variable: unset = 100, 0 = none. Raise it with the
+          # Review reminders a day, a variable or a secret: unset = 100, 0 = none. Raise it with the
           # mail plan, leaving room for sign-up and password emails.
-          REVIEW_EMAILS_PER_DAY: ${{ vars.REVIEW_EMAILS_PER_DAY }}
+          REVIEW_EMAILS_PER_DAY: ${{ vars.REVIEW_EMAILS_PER_DAY || secrets.REVIEW_EMAILS_PER_DAY }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
