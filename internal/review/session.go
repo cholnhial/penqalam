@@ -16,7 +16,7 @@ import (
 
 const (
 	dailyQuestions = 5
-	dailyNew       = 3 // of them, at most, about ideas never asked about
+	dailyNew       = 3 // of them, at most, about ideas never asked about; see turns
 )
 
 type item struct {
@@ -80,16 +80,24 @@ func (s *Service) day(ctx context.Context, userID int64) (start, end time.Time, 
 }
 
 // today is what's left to ask today: ideas that are due, the most faded first, then new ones in
-// the space that's left. However long the reader was away, it is never more than a day's worth.
+// the space that's left, one of which is kept for the current book. However long the reader was away, it is never more than a day's worth.
 // more: another round, for a reader who has done today's.
 func (s *Service) today(ctx context.Context, userID int64, more bool) (*session, error) {
 	start, end, err := s.day(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	done, fresh, err := s.store.done(ctx, userID, start)
+	done, asked, err := s.store.done(ctx, userID, start)
 	if err != nil {
 		return nil, err
+	}
+	turn, err := s.store.turns(ctx, userID, s.now())
+	if err != nil {
+		return nil, err
+	}
+	fresh := dailyNew // new ideas left today
+	for _, n := range asked {
+		fresh -= n
 	}
 	open, err := s.store.open(ctx, userID, start, end)
 	if err != nil {
@@ -118,10 +126,14 @@ func (s *Service) today(ctx context.Context, userID int64, more bool) (*session,
 		due = append(due, q)
 	}
 	slices.SortStableFunc(due, func(a, b *question) int { return cmp.Compare(chance[a.id], chance[b.id]) })
-	due = mix(due[:min(len(due), room)])
-	unasked = mix(unasked[:min(len(unasked), room-len(due), max(dailyNew-fresh, 0))])
+	keep := 0
+	if room > 0 && fresh > 0 && asked[turn.current] == 0 && slices.ContainsFunc(unasked, func(q *question) bool { return q.bookID == turn.current }) {
+		keep = 1
+	}
+	due = mix(due[:min(len(due), room-keep)])
+	unasked = mix(turn.pick(unasked, asked, min(room-len(due), fresh)))
 	return &session{Items: toItems(append(due, unasked...)), Retry: toItems(retry), DoneToday: done,
-		NewLeft: max(min(dailyQuestions-done, dailyNew-fresh), 0)}, nil
+		NewLeft: max(min(dailyQuestions-done, fresh), 0)}, nil
 }
 
 // mix reorders questions as little as it can so that two in a row are from different books.

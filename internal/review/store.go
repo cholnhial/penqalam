@@ -281,11 +281,26 @@ func (s store) toRetry(ctx context.Context, userID int64, start time.Time) ([]*q
 		ORDER BY m.id`, userID, start.Unix())
 }
 
-// done counts the marks since start, and those of ideas asked about for the first time.
-func (s store) done(ctx context.Context, userID int64, start time.Time) (all, fresh int, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT count(*), COALESCE(sum(card_before = ''), 0) FROM review_marks WHERE user_id = ? AND created_at >= ?`,
-		userID, start.Unix()).Scan(&all, &fresh)
-	return all, fresh, err
+// done counts the marks since start, and by book those of ideas asked about for the first time.
+func (s store) done(ctx context.Context, userID int64, start time.Time) (all int, fresh map[int64]int, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT i.book_id, count(*), sum(m.card_before = '')
+		FROM review_marks m JOIN review_ideas i ON i.id = m.idea_id
+		WHERE m.user_id = ? AND m.created_at >= ? GROUP BY i.book_id`, userID, start.Unix())
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	fresh = map[int64]int{}
+	for rows.Next() {
+		var book int64
+		var n, first int
+		if err := rows.Scan(&book, &n, &first); err != nil {
+			return 0, nil, err
+		}
+		all += n
+		fresh[book] = first
+	}
+	return all, fresh, rows.Err()
 }
 
 func (s store) gotIt(ctx context.Context, ideaID int64) (n int, err error) {

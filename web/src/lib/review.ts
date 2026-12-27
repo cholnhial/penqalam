@@ -64,6 +64,8 @@ export const hourName = (h: number) => (h === 0 ? 'midnight' : h === 12 ? 'noon'
 export type BookStatus = {
   bookId: number
   inReview: boolean
+  /** The book being read, going by the newest highlights: it gets the most new questions. */
+  reading?: boolean
   /** Highlights the AI hasn't looked at yet. */
   waiting: number
   /** Ideas never asked about. */
@@ -156,6 +158,7 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 /** One quiet line about a book on the books screen. */
 export function bookLine(s: BookStatus | undefined, highlightCount: number, preparing: boolean): string {
   if (!s?.inReview) return s?.ideas ? `${count(s.ideas, 'idea')} kept from before` : count(highlightCount, 'highlight')
+  if (s.reading) return `Reading now · ${bookLine({ ...s, reading: false }, highlightCount, preparing)}`
   if (s.ideas) return count(s.ideas, 'idea') + (s.holding ? ` · ${s.holding} holding` : '')
   if (s.ready) return `${count(s.ready, 'idea')} ready`
   if (s.waiting) return preparing ? 'Getting ideas ready…' : 'Waiting its turn'
@@ -165,7 +168,7 @@ export function bookLine(s: BookStatus | undefined, highlightCount: number, prep
 /** The same line on the book's own page; '' for a book with nothing to show from Review. */
 export function reviewLine(s: BookStatus | undefined, highlightCount: number, preparing: boolean): string {
   if (!s || (!s.inReview && !s.ideas)) return ''
-  const line = bookLine(s, highlightCount, preparing)
+  const line = bookLine({ ...s, reading: false }, highlightCount, preparing)
   return (s.inReview ? 'In review: ' : 'Not in review: ') + line[0].toLowerCase() + line.slice(1)
 }
 

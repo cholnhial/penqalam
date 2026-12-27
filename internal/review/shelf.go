@@ -18,6 +18,7 @@ const holdingDays = 21
 type bookStatus struct {
 	BookID   int64 `json:"bookId"`
 	InReview bool  `json:"inReview"`
+	Reading  bool  `json:"reading"` // the current book, which gets the most new questions
 	Waiting  int   `json:"waiting"` // highlights the AI hasn't looked at yet
 	Ready    int   `json:"ready"`   // ideas never asked about
 	Ideas    int   `json:"ideas"`   // ideas asked about
@@ -99,6 +100,14 @@ func (s *Service) handleShelf(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Internal(w, "review: shelf", err)
 		return
+	}
+	turn, err := s.store.turns(r.Context(), u.ID, s.now())
+	if err != nil {
+		httpx.Internal(w, "review: turns", err)
+		return
+	}
+	for i := range books {
+		books[i].Reading = books[i].InReview && books[i].BookID == turn.current
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"books": books, "preparing": preparing, "failed": s.failed(u.ID)})
 }

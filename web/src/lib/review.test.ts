@@ -237,6 +237,12 @@ describe('the books screen', () => {
     expect(bookLine(status(), 0, false)).toBe('No highlights yet')
   })
 
+  it('says which book is being read, on the books screen only', () => {
+    expect(bookLine(status({ reading: true, ideas: 14, holding: 9 }), 40, false)).toBe('Reading now · 14 ideas · 9 holding')
+    expect(bookLine(status({ reading: true, waiting: 5 }), 5, false)).toBe('Reading now · Waiting its turn')
+    expect(reviewLine(status({ reading: true, ideas: 14 }), 40, false)).toBe('In review: 14 ideas')
+  })
+
   it('says what is there, or kept, for a book not in review', () => {
     expect(bookLine(undefined, 31, true)).toBe('31 highlights')
     expect(bookLine(status({ inReview: false, ideas: 8, holding: 2 }), 31, false)).toBe('8 ideas kept from before')

@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	wantReady    = 6     // prepare more when fewer ideas than this wait to be asked about
-	batchSize    = 20    // passages in one AI call
+	wantReady    = 6     // prepare more when fewer ideas than this wait, whatever their books
+	batchSize    = 20    // passages in one AI call; half as many of a book that isn't being read
 	batchText    = 24000 // characters in one AI call
 	passageText  = 6000  // characters of one passage
 	maxBatches   = 3     // AI calls in one go
@@ -51,8 +51,8 @@ func (s *Service) failed(userID int64) bool {
 	return failed && s.now().Sub(at) < failurePause
 }
 
-// prepareIfNeeded prepares ideas in the background when few are waiting or a highlight was
-// edited, unless it failed a moment ago.
+// prepareIfNeeded prepares ideas in the background when a book whose turn is coming has none
+// waiting or a highlight was edited, unless it failed a moment ago.
 func (s *Service) prepareIfNeeded(ctx context.Context, userID int64) {
 	if s.preparing(userID) || s.failed(userID) || s.paceOf(userID).calls >= dailyBatches {
 		return
@@ -62,13 +62,15 @@ func (s *Service) prepareIfNeeded(ctx context.Context, userID int64) {
 		log.Printf("review: passages: %v", err)
 		return
 	}
-	if needed(list) {
+	turn, err := s.store.turns(ctx, userID, s.now())
+	if err != nil {
+		log.Printf("review: turns: %v", err)
+		return
+	}
+	if len(batch(list, turn, batchSize, false)) > 0 {
 		s.prepareSoon(userID, false)
 	}
 }
-
-// needed: something can be prepared, and either few ideas wait or an idea is out of date.
-func needed(list []passage) bool { return len(batch(list, batchSize, false)) > 0 }
 
 // pace is how a reader's preparing is going: the AI calls made on day, and how many passages to
 // send at once (0 = batchSize), fewer after a batch the AI wouldn't take.
@@ -146,7 +148,11 @@ func (s *Service) prepareAll(ctx context.Context, userID int64, fresh bool) erro
 		if err != nil {
 			return err
 		}
-		todo := batch(list, p.size, fresh)
+		turn, err := s.store.turns(ctx, userID, s.now())
+		if err != nil {
+			return err
+		}
+		todo := batch(list, turn, p.size, fresh)
 		if len(todo) == 0 {
 			return nil
 		}
@@ -226,40 +232,40 @@ func object(properties map[string]any, required ...string) map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "required": required, "properties": properties}
 }
 
-// batch is the next passages to prepare, up to limit of them, of one book: those edited since
-// their idea was made; else, when few ideas wait or fresh says books were just added, new ones,
-// newest first.
-func batch(list []passage, limit int, fresh bool) []passage {
+// batch is the next passages to prepare, of one book: those edited since their idea was made;
+// else, when books were just added (fresh), new ones of a book with no ideas yet; else new ones of
+// the book whose turn it is, if one needs any. Newest first, up to limit of them, or half that of
+// a book that isn't being read.
+func batch(list []passage, turn turns, limit int, fresh bool) []passage {
 	var edited, unmade []passage
-	ready := 0
+	ready, left, begun := map[int64]int{}, map[int64]int{}, map[int64]bool{}
 	for _, p := range list {
+		begun[p.bookID] = begun[p.bookID] || p.ideaID != 0
 		switch {
 		case p.edited():
 			edited = append(edited, p)
 		case p.ideaID == 0:
 			unmade = append(unmade, p)
+			left[p.bookID]++
 		case p.status == "active" && !p.asked:
-			ready++
+			ready[p.bookID]++
 		}
 	}
-	from := edited
-	if len(edited) == 0 && (fresh || ready < wantReady) {
-		from = unmade
-	}
-	if fresh && len(edited) == 0 {
-		// The book just added has no ideas yet: it goes before more of the others.
-		begun := map[int64]bool{}
-		for _, p := range list {
-			begun[p.bookID] = begun[p.bookID] || p.ideaID != 0
-		}
+	from, book := unmade, turn.next(ready, left)
+	if fresh {
 		if i := slices.IndexFunc(unmade, func(p passage) bool { return !begun[p.bookID] }); i >= 0 {
-			from = unmade[i:]
+			book = unmade[i].bookID
 		}
+	}
+	if len(edited) > 0 {
+		from, book = edited, edited[0].bookID
+	} else if book != turn.current {
+		limit = max(limit/2, 1)
 	}
 	var out []passage
 	size := 0
 	for _, p := range from {
-		if len(out) > 0 && p.bookID != out[0].bookID {
+		if p.bookID != book {
 			continue
 		}
 		size += min(utf8.RuneCountInString(p.text), passageText) + min(utf8.RuneCountInString(p.note), passageText)
