@@ -304,6 +304,14 @@
           <figcaption class="mt-2 text-sm text-muted-foreground">{place({ pageNumber: item.pageNumber, location: 0 })}</figcaption>
         {/if}
       </figure>
+      {#if item.points.length}
+        <div data-testid="points">
+          <p class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">A good answer has</p>
+          <ul class="mt-1 list-disc pl-5 leading-relaxed">
+            {#each item.points as p, i (i)}<li>{p}</li>{/each}
+          </ul>
+        </div>
+      {/if}
     {/if}
 
     {#if phase !== 'self'}

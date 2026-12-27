@@ -357,3 +357,16 @@ func TestPracticeTomorrowIsTheReaders(t *testing.T) {
 		t.Fatal("yesterday's page changed today's review")
 	}
 }
+
+// A missed answer can take a second call, and that counts too.
+func TestPracticeLimitCountsCalls(t *testing.T) {
+	h, c, b := known(t, 1)
+	it := h.bookSession(c, b)[0]
+	h.ai.set(func(f *fakeAI) { f.asked = nil })
+	for range practiceAI {
+		h.practise(c, it, map[string]any{"answer": "wrong"})
+	}
+	if n := h.ai.count("mark") + h.ai.count("fair"); n > practiceAI+1 {
+		t.Fatalf("%d AI calls", n)
+	}
+}

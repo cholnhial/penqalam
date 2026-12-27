@@ -31,6 +31,7 @@ const item = (n: number): Item => ({
   hint: '',
   passage: `Passage ${n}`,
   note: '',
+  points: [],
   pageNumber: '7',
   book: { id: 1, title: 'Bees', authors: ['A. Writer'] },
 })

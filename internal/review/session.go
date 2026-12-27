@@ -28,6 +28,7 @@ type item struct {
 	Hint       string   `json:"hint"` // the passage with its key words hidden; "" = none
 	Passage    string   `json:"passage"`
 	Note       string   `json:"note"`
+	Points     []string `json:"points"` // what a good answer to this question has; none for later questions, which ask something else
 	PageNumber string   `json:"pageNumber"`
 	Book       itemBook `json:"book"`
 }
@@ -41,12 +42,16 @@ type itemBook struct {
 func toItems(list []*question) []item {
 	out := []item{}
 	for _, q := range list {
+		points := []string{}
+		if q.kind == Recall {
+			points = append(points, q.points...)
+		}
 		authors := q.authors
 		if authors == nil {
 			authors = []string{}
 		}
 		out = append(out, item{QuestionID: q.id, IdeaID: q.ideaID, Kind: q.kind, Question: q.text, Hint: hint(q.passage, q.hide),
-			Passage: q.passage, Note: q.note, PageNumber: q.page, Book: itemBook{ID: q.bookID, Title: q.title, Authors: authors}})
+			Passage: q.passage, Note: q.note, Points: points, PageNumber: q.page, Book: itemBook{ID: q.bookID, Title: q.title, Authors: authors}})
 	}
 	return out
 }

@@ -20,8 +20,8 @@ import (
 // schedule: counted as reviews, a sitting would fill the days ahead with one book, push back what
 // is still fresh, and use up the day's questions. What's due today does count, as it's time for it.
 
-// practiceAI is how many practice answers the AI marks for a reader in a day (UTC), so there are
-// always calls left for the day's own questions.
+// practiceAI is how many AI calls marking practice may take for a reader in a day (UTC), so there
+// are always some left for the day's own questions. An answer takes one, or two when it's missed.
 const practiceAI = 15
 
 type practiceDay struct {
@@ -145,6 +145,9 @@ func (s *Service) handlePractice(w http.ResponseWriter, r *http.Request) {
 			s.unclaimPractice(u.ID)
 			aiFailed(w, err)
 			return
+		}
+		if out.calls > 1 { // the day's limit is of AI calls
+			s.claimPractice(u.ID)
 		}
 		if in.Hinted && out.Mark == GotIt {
 			out.Mark = Partly

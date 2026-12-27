@@ -1,0 +1,245 @@
+[
+ {
+  "want": "keep",
+  "text": "Old bridges were overbuilt because their makers couldn't calculate the load; we call them well made when they were really guesses with a wide margin.",
+  "before": [
+   "The arch was the oldest trick they had."
+  ],
+  "after": [
+   "Few drawings survive."
+  ]
+ },
+ {
+  "want": "keep",
+  "text": "Praise for being clever makes children avoid hard puzzles, since failing one would cost them the title.",
+  "before": [
+   "We visited nine schools that spring."
+  ],
+  "after": [
+   "The results surprised the teachers."
+  ]
+ },
+ {
+  "want": "keep",
+  "text": "A market with one honest seller soon has none, because buyers who can't tell good from bad will only pay the price of bad.",
+  "before": [
+   "Trust is a kind of road."
+  ],
+  "after": [
+   "The stalls closed by noon."
+  ]
+ },
+ {
+  "want": "keep",
+  "text": "Lighthouses were built by the towns that lost the most ships, not by the towns that had the most.",
+  "before": [
+   "The coast runs north for ninety miles."
+  ],
+  "after": [
+   "Granite was brought by barge."
+  ]
+ },
+ {
+  "want": "keep",
+  "text": "The surgeons who counted their sponges aloud left fewer inside patients than those who trusted memory, however experienced.",
+  "before": [
+   "Hospitals dislike being watched."
+  ],
+  "after": [
+   "It took a decade to spread."
+  ]
+ },
+ {
+  "want": "keep",
+  "text": "Rice farming needs shared water, so villages that grow it punish quarrels harder than villages that grow wheat.",
+  "before": [
+   "The valley floods each June."
+  ],
+  "after": [
+   "Weddings last three days."
+  ]
+ },
+ {
+  "want": "keep",
+  "text": "We remember a holiday by its best hour and its last, which is why adding a dull week to it changes nothing in memory.",
+  "before": [
+   "He never took photographs."
+  ],
+  "after": [
+   "The hotel has since closed."
+  ]
+ },
+ {
+  "want": "keep",
+  "text": "Rust protects some metals and eats others: on copper the crust seals the surface, on iron it flakes and lets the air back in.",
+  "before": [
+   "The roof had gone green."
+  ],
+  "after": [
+   "Paint was too dear."
+  ]
+ },
+ {
+  "want": "context",
+  "text": "You can move the bowl of fruit to eye level for nothing, and it does more than any of it.",
+  "before": [
+   "The canteen spent a year on posters and talks about healthy eating. Nobody's lunch changed."
+  ],
+  "after": [
+   "Sales of apples doubled in a week."
+  ]
+ },
+ {
+  "want": "context",
+  "text": "It does the opposite: the drivers relax, and drive faster.",
+  "before": [
+   "Councils widen a road to make it safer."
+  ],
+  "after": [
+   "Narrow lanes, which feel dangerous, have fewer deaths."
+  ]
+ },
+ {
+  "want": "context",
+  "text": "They had it backwards.",
+  "before": [
+   "For years doctors told people with bad backs to rest in bed until the pain went.",
+   "Muscles that aren't used weaken within days, and a weak back hurts more."
+  ],
+  "after": [
+   "Those who kept walking were back at work in half the time."
+  ]
+ },
+ {
+  "want": "context",
+  "text": "This is why the second violin matters more than the first.",
+  "before": [
+   "In a quartet the tune will carry itself.",
+   "What listeners feel as warmth comes from the inner parts, which nobody notices until they go."
+  ],
+  "after": [
+   "Orchestras learned it late."
+  ]
+ },
+ {
+  "want": "context",
+  "text": "he kept the failures in the front window.",
+  "before": [
+   "Marsh the potter wanted customers to understand his prices.",
+   "A perfect bowl, he said, looks easy."
+  ],
+  "after": [
+   "Seeing twenty cracked ones, people stopped asking why the good one cost so much."
+  ]
+ },
+ {
+  "want": "context",
+  "text": "The same rule holds for apologies.",
+  "before": [
+   "A gift given at once is worth ten given late, because the delay is read as doubt."
+  ],
+  "after": [
+   "Say it the same day, or it sounds like advice from a lawyer."
+  ]
+ },
+ {
+  "want": "context",
+  "text": "Those that did neither survived.",
+  "before": [
+   "When the railway came, some inns cut their prices and some rebuilt in marble."
+  ],
+  "after": [
+   "They had simply moved their front door to face the station."
+  ]
+ },
+ {
+  "want": "context",
+  "text": "A small fee ended it, and a larger one brought it back.",
+  "before": [
+   "Parents were often late to collect children from the nursery."
+  ],
+  "after": [
+   "Once the fine was high enough to feel like a price, lateness became something you could buy."
+  ]
+ },
+ {
+  "want": "skip",
+  "text": "only a few of these habits appear before the age of ten.",
+  "before": [
+   "The survey covered four countries."
+  ],
+  "after": [
+   "The interviews were long."
+  ]
+ },
+ {
+  "want": "skip",
+  "text": "There is more to a good harbour than depth and shelter.",
+  "before": [
+   "We sailed at dawn."
+  ],
+  "after": [
+   "The pilot said nothing."
+  ]
+ },
+ {
+  "want": "skip",
+  "text": "the idea of politeness varies from place to place.",
+  "before": [
+   "The train was full."
+  ],
+  "after": [
+   "I kept a list in my notebook."
+  ]
+ },
+ {
+  "want": "skip",
+  "text": "and discourage the view that such things can be taught.",
+  "before": [
+   "It rained all week."
+  ],
+  "after": [
+   "The second edition dropped the chapter."
+  ]
+ },
+ {
+  "want": "skip",
+  "text": "(as he later admitted to his sister)",
+  "before": [
+   "The letters are kept in Leeds."
+  ],
+  "after": [
+   "She burned her own."
+  ]
+ },
+ {
+  "want": "skip",
+  "text": "Many of them were surprisingly large.",
+  "before": [
+   "The boxes came in March."
+  ],
+  "after": [
+   "Nobody had asked for a receipt."
+  ]
+ },
+ {
+  "want": "skip",
+  "text": "listening and arranging.",
+  "before": [
+   "There were two rooms upstairs."
+  ],
+  "after": [
+   "The door was painted blue."
+  ]
+ },
+ {
+  "want": "skip",
+  "text": "This changed everything we thought we knew.",
+  "before": [
+   "The meeting ran late."
+  ],
+  "after": [
+   "Tea was served."
+  ]
+ }
+]

@@ -118,6 +118,34 @@ func (s store) passages(ctx context.Context, userID int64) ([]passage, error) {
 	return out, rows.Err()
 }
 
+// nearby gives the highlights around one in its book: by Kindle location, else as they were saved.
+func (s store) nearby(ctx context.Context, highlightID int64) (nearby, error) {
+	side := func(than, order string) (out []string, err error) {
+		rows, err := s.db.QueryContext(ctx, `SELECT o.text FROM highlights h JOIN highlights o ON o.book_id = h.book_id
+			WHERE h.id = ? AND (o.location, o.id) `+than+` (h.location, h.id)
+			ORDER BY o.location `+order+`, o.id `+order+` LIMIT ?`, highlightID, nearbyCount)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var text string
+			if err := rows.Scan(&text); err != nil {
+				return nil, err
+			}
+			out = append(out, cut(text, nearbyText))
+		}
+		return out, rows.Err()
+	}
+	before, err := side("<", "DESC")
+	if err != nil {
+		return nearby{}, err
+	}
+	slices.Reverse(before) // as they stand in the book
+	after, err := side(">", "ASC")
+	return nearby{Before: before, After: after}, err
+}
+
 // prepared is what the AI made of a passage. question is ” when it was skipped.
 type prepared struct {
 	from         passage
@@ -189,6 +217,7 @@ func (s store) setDropped(ctx context.Context, userID, ideaID int64, dropped boo
 // question is a question with everything needed to ask and mark it.
 type question struct {
 	id, ideaID   int64
+	highlightID  int64
 	kind         Kind
 	text         string
 	card         string // the idea's, '' when never asked
@@ -204,7 +233,7 @@ type question struct {
 }
 
 const selectQuestion = `
-	SELECT q.id, q.kind, q.text, i.id, i.card, i.due_at, i.practised_at, i.idea, i.points, i.hide,
+	SELECT q.id, q.kind, q.text, i.id, i.highlight_id, i.card, i.due_at, i.practised_at, i.idea, i.points, i.hide,
 		h.text, h.note, h.page_number, b.id, b.title, b.authors
 	FROM review_questions q
 	JOIN review_ideas i ON i.id = q.idea_id
@@ -214,7 +243,7 @@ const selectQuestion = `
 func scanQuestion(row interface{ Scan(...any) error }) (*question, error) {
 	var q question
 	var points, hide, authors string
-	err := row.Scan(&q.id, &q.kind, &q.text, &q.ideaID, &q.card, &q.dueAt, &q.practised, &q.idea, &points, &hide,
+	err := row.Scan(&q.id, &q.kind, &q.text, &q.ideaID, &q.highlightID, &q.card, &q.dueAt, &q.practised, &q.idea, &points, &hide,
 		&q.passage, &q.note, &q.page, &q.bookID, &q.title, &authors)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound

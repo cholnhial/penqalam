@@ -1,0 +1,65 @@
+[
+ {
+  "passage": "You can make small, cheap changes to a kitchen, which can produce large falls in accidents.",
+  "idea": "Small, cheap changes to a kitchen greatly cut accidents.",
+  "points": [
+   "small and cheap changes"
+  ],
+  "question": "What kind of changes to a kitchen can produce large falls in accidents?",
+  "answer": "Better lighting and floors that aren't slippery"
+ },
+ {
+  "passage": "The best teachers pause for a long time after asking.",
+  "idea": "Good teachers wait after a question.",
+  "points": [
+   "they pause"
+  ],
+  "question": "What do the best teachers do?",
+  "answer": "They show they care about each student and explain things in more than one way"
+ },
+ {
+  "passage": "Sleep is when the day's learning is filed.",
+  "idea": "Sleep files what was learned.",
+  "points": [
+   "learning is filed"
+  ],
+  "question": "What is sleep for?",
+  "answer": "Resting the body and repairing it"
+ },
+ {
+  "passage": "Walking to work gives people an hour in which nobody can ask them for anything.",
+  "idea": "Walking to work gives an undisturbed hour.",
+  "points": [
+   "an hour undisturbed"
+  ],
+  "question": "What can people gain by walking to work?",
+  "answer": "They got fitter and saved the bus fare"
+ },
+ {
+  "passage": "Towns with a public clock had fewer quarrels over wages.",
+  "idea": "A public clock cut quarrels over wages.",
+  "points": [
+   "fewer wage quarrels"
+  ],
+  "question": "How did a public clock help a town?",
+  "answer": "Everyone could meet and open their shops at the same time"
+ },
+ {
+  "passage": "A long contract makes both sides lazy about kindness.",
+  "idea": "Long contracts make both sides less kind.",
+  "points": [
+   "less effort at kindness"
+  ],
+  "question": "What effect can a long contract have?",
+  "answer": "It gives both sides security so they can plan ahead"
+ },
+ {
+  "passage": "You can make small, cheap changes to a workplace, which can make people far more honest.",
+  "idea": "Small, cheap changes to a workplace make people more honest.",
+  "points": [
+   "small and cheap changes"
+  ],
+  "question": "What kind of changes to a workplace can make people more honest?",
+  "answer": "Ones where people are held responsible for what they do"
+ }
+]

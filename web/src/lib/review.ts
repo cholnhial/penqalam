@@ -15,6 +15,8 @@ export type Item = {
   hint: string
   passage: string
   note: string
+  /** What a good answer has, by the AI; empty when there's nothing to compare with. */
+  points: string[]
   pageNumber: string
   book: { id: number; title: string; authors: string[] }
   /** Only when practising a book. False: practice, which leaves the schedule alone. */

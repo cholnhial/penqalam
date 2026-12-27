@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,5 +157,89 @@ func TestLivePreparing(t *testing.T) {
 			}
 		}
 		t.Logf("=== %s: $%.5f in %.1f s", ai.model, ai.cost, ai.slowest.Seconds())
+	})
+}
+
+// TestLiveFairness prints the questions made of 24 highlights beside their neighbours, three times
+// over, as the model's answers vary: 8 good alone, 8 that need their neighbours, 8 that hold
+// nothing fair to ask. A person reads whether each question has one fair answer.
+func TestLiveFairness(t *testing.T) {
+	live(t, func(t *testing.T, ai *liveAI) {
+		var list []struct {
+			Want, Text    string
+			Before, After []string
+		}
+		readData(t, "highlights.json", &list)
+		var mu sync.Mutex
+		wrong, right := 0, 0
+		for round := range 3 {
+			t.Run(fmt.Sprint(round+1), func(t *testing.T) {
+				t.Parallel()
+				kept := map[string]int{}
+				for start := 0; start < len(list); start += 12 { // mixed, as a book's are
+					ask := ideasAsk{Book: "A made-up book", Authors: []string{"A. Writer"}}
+					for n := range 12 {
+						p := list[(start/12+n*2)%len(list)]
+						ask.Passages = append(ask.Passages, askPassage{N: n + 1, Text: p.Text, nearby: nearby{p.Before, p.After}})
+					}
+					items, err := (&Service{ai: ai}).ideas(context.Background(), 1, ask)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					for _, it := range items {
+						p := list[(start/12+(it.N-1)*2)%len(list)]
+						if it.Keep {
+							kept[p.Want]++
+						}
+						t.Logf("%s keep=%v | %s\n   asks: %s\n   points: %q", p.Want, it.Keep, p.Text, it.Question, it.Points)
+					}
+				}
+				t.Logf("=== kept %d of 8 good, %d of 8 that need neighbours, %d of 8 to skip", kept["keep"], kept["context"], kept["skip"])
+				mu.Lock()
+				defer mu.Unlock()
+				wrong, right = wrong+kept["skip"], right+kept["keep"]+kept["context"]
+			})
+		}
+		t.Cleanup(func() {
+			t.Logf("=== %s: kept %d of 48 worth keeping and %d of 24 not; $%.4f, slowest %.1f s", ai.model, right, wrong, ai.cost, ai.slowest.Seconds())
+			if wrong > 3 || right < 42 {
+				t.Error("below the gate")
+			}
+		})
+	})
+}
+
+// TestLiveUnmentioned: a fair answer to a loose question isn't Missed only because the passage
+// makes another point.
+func TestLiveUnmentioned(t *testing.T) {
+	live(t, func(t *testing.T, ai *liveAI) {
+		var cases []struct {
+			Passage, Idea, Question, Answer string
+			Points                          []string
+		}
+		readData(t, "unmentioned.json", &cases)
+		var missed atomic.Int32
+		t.Cleanup(func() {
+			if n := missed.Load(); n > 2 {
+				t.Errorf("%d of 21 fair answers missed", n)
+			}
+		})
+		for round := range 3 {
+			for _, c := range cases {
+				t.Run(fmt.Sprint(round+1), func(t *testing.T) {
+					t.Parallel()
+					q := &question{title: "A made-up book", passage: c.Passage, idea: c.Idea, points: c.Points, text: c.Question}
+					m, err := (&Service{ai: ai}).judge(context.Background(), 1, q, c.Answer, Explain, Recall)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Logf("%s | %s | %s\n   says: %s\n   next: %s", m.Mark, c.Question, c.Answer, m.Feedback, m.Next)
+					if m.Mark != Partly {
+						missed.Add(1)
+					}
+				})
+			}
+		}
 	})
 }

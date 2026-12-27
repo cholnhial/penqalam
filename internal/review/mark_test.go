@@ -278,3 +278,33 @@ func TestChangedMarkOnALaterReview(t *testing.T) {
 		t.Fatalf("due in %v days, want %v", got, want)
 	}
 }
+
+// A fair answer to a loose question isn't Forgot. The AI judges that without the passage.
+func TestFairAnswerIsNotMissed(t *testing.T) {
+	for _, tc := range []struct {
+		open, sensible, contradicts bool
+		want                        string
+	}{{true, true, false, "partly"}, {true, false, false, "missed"}, {false, true, false, "missed"}, {true, true, true, "missed"}} {
+		h, c, it := one(t)
+		h.ai.set(func(f *fakeAI) {
+			f.reply = func(q decode.Question) string {
+				if q.Name == "fair" {
+					if strings.Contains(q.User, "directions") {
+						t.Error("the passage was sent")
+					}
+					return toJSON(map[string]any{"answers": []string{}, "open": tc.open, "sensible": tc.sensible})
+				}
+				return toJSON(map[string]any{"contradicts": tc.contradicts, "mark": "missed", "feedback": "F", "next_question": "What does the passage say? This highlight?"})
+			}
+		})
+		h.db.Exec(`UPDATE review_questions SET text = 'What do bees do?'`)
+		r := h.do("POST", fmt.Sprintf("/api/review/questions/%v/answer", it["questionId"]), map[string]any{"answer": "x"}, c)
+		expect(t, r, 200, "")
+		if r.body["mark"] != tc.want {
+			t.Errorf("%+v: %v", tc, r.body)
+		}
+		if n := h.count(`SELECT count(*) FROM review_questions WHERE text = 'What does the book say? The book?'`); n != 1 {
+			t.Error("the next question speaks of a passage the reader can't see")
+		}
+	}
+}

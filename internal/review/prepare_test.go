@@ -219,3 +219,40 @@ func TestTimeZoneSetting(t *testing.T) {
 	}
 	expect(t, h.do("PUT", "/api/review/settings", map[string]string{"timeZone": "Mars/Olympus"}, c), 400, "bad_time_zone")
 }
+
+// A highlight goes to the AI with those around it: by location in a Kindle book, else as saved.
+func TestSendsHighlightsNearby(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	b := h.book(c, "Bees", "One", "Two", "Three", "Four "+strings.Repeat("x", 700), "Five")
+	h.book(c, "Ants", "Never sent")
+	near := func() map[string]nearby {
+		h.ai.mu.Lock()
+		defer h.ai.mu.Unlock()
+		out := map[string]nearby{}
+		for _, q := range h.ai.asked {
+			for _, p := range passagesOf(t, q) {
+				out[strings.Fields(p.Text)[0]] = p.nearby
+			}
+		}
+		return out
+	}
+	h.review(c, b)
+	got := near()
+	if g := got["One"]; len(g.Before) != 0 || len(g.After) != 2 || g.After[0] != "Two" || g.After[1] != "Three" {
+		t.Errorf("first: %+v", g)
+	}
+	if g := got["Three"]; len(g.Before) != 2 || g.Before[0] != "One" || g.Before[1] != "Two" || len([]rune(g.After[0])) > nearbyText+1 || g.After[1] != "Five" {
+		t.Errorf("middle: %+v", g)
+	}
+	if g := got["Five"]; len(g.Before) != 2 || len(g.After) != 0 {
+		t.Errorf("last: %+v", g)
+	}
+	// As a Kindle book, read back to front.
+	h.db.Exec(`UPDATE highlights SET location = 100 - id, text = text || '.'`)
+	h.ai.set(func(f *fakeAI) { f.asked = nil })
+	h.look()
+	if g := near()["Three."]; len(g.Before) != 2 || g.Before[0] != "Five." || g.After[0] != "Two." {
+		t.Errorf("by location: %+v", g)
+	}
+}
