@@ -16,7 +16,8 @@ import (
 
 const (
 	dailyQuestions = 5
-	dailyNew       = 3 // of them, at most, about ideas never asked about; see turns
+	dailyNew       = 3                  // of them, at most, about ideas never asked about; see turns
+	farBehind      = 2 * dailyQuestions // with more due in a day than this, no place is kept for a new idea
 )
 
 type item struct {
@@ -63,7 +64,7 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	s.prepareIfNeeded(r.Context(), u.ID)
 	preparing := s.preparing(u.ID)
-	out, err := s.today(r.Context(), u.ID, r.URL.Query().Get("more") == "1")
+	out, err := s.today(r.Context(), u.ID, r.URL.Query().Get("more") == "1", s.now())
 	if err != nil {
 		httpx.Internal(w, "review: session", err)
 		return
@@ -72,19 +73,20 @@ func (s *Service) handleSession(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, out)
 }
 
-// dayStart is when the reader's day began, and when it ends.
-func (s *Service) day(ctx context.Context, userID int64) (start, end time.Time, err error) {
+// day is when the reader's day around now starts and ends.
+func (s *Service) day(ctx context.Context, userID int64, now time.Time) (start, end time.Time, err error) {
 	zone, err := s.store.zone(ctx, userID)
-	start, end = dayBounds(s.now(), zone)
+	start, end = dayBounds(now, zone)
 	return start, end, err
 }
 
 // today is what's left to ask today: ideas that are due, the most faded first, then new ones in
-// the space that's left, one of which is always kept (see keeps). However long the reader was
+// the space that's left, one of which is kept (see keeps) unless the reader is far behind. However long the reader was
 // away, it is never more than a day's worth.
-// more: another round, for a reader who has done today's.
-func (s *Service) today(ctx context.Context, userID int64, more bool) (*session, error) {
-	start, end, err := s.day(ctx, userID)
+// more: another round, for a reader who has done today's. now can be later than it is, to see what
+// a day will ask.
+func (s *Service) today(ctx context.Context, userID int64, more bool, now time.Time) (*session, error) {
+	start, end, err := s.day(ctx, userID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -92,16 +94,16 @@ func (s *Service) today(ctx context.Context, userID int64, more bool) (*session,
 	if err != nil {
 		return nil, err
 	}
-	turn, err := s.store.turns(ctx, userID, s.now())
+	turn, err := s.store.turns(ctx, userID, now)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.store.lend(ctx, userID, &turn, start); err != nil {
 		return nil, err
 	}
-	fresh := dailyNew // new ideas left today
+	fresh, repeats := dailyNew, done // new ideas left today, and due ones done
 	for _, n := range asked {
-		fresh -= n
+		fresh, repeats = fresh-n, repeats-n
 	}
 	open, err := s.store.open(ctx, userID, start, end)
 	if err != nil {
@@ -126,12 +128,12 @@ func (s *Service) today(ctx context.Context, userID int64, more bool) (*session,
 		if err := json.Unmarshal([]byte(q.card), &card); err != nil {
 			return nil, err
 		}
-		chance[q.id] = fade(card, s.now())
+		chance[q.id] = fade(card, now)
 		due = append(due, q)
 	}
 	slices.SortStableFunc(due, func(a, b *question) int { return cmp.Compare(chance[a.id], chance[b.id]) })
 	keep := 0
-	if room > 0 && fresh > 0 && turn.keeps(unasked, asked) {
+	if room > 0 && fresh > 0 && repeats+len(due) <= farBehind && turn.keeps(unasked, asked) {
 		keep = 1
 	}
 	due = mix(due[:min(len(due), room-keep)])

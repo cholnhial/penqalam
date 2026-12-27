@@ -134,7 +134,7 @@ func (s *Service) writeOverview(w http.ResponseWriter, r *http.Request, userID i
 		return
 	}
 	preparing := s.preparing(userID) // before looking, so ideas ready since aren't missed
-	today, err := s.today(r.Context(), userID, false)
+	today, err := s.today(r.Context(), userID, false, s.now())
 	if err != nil {
 		httpx.Internal(w, "review: today", err)
 		return

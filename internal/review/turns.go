@@ -4,12 +4,15 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"github.com/cholnhial/penqalam/internal/kindle"
 )
 
 const (
 	readingFor   = 14 * 24 * time.Hour // a book not highlighted for this long isn't being read
 	newCurrent   = 2                   // of a day's dailyNew ideas, how many are from the current book
 	readyCurrent = 4                   // unasked ideas to keep ready of the current book
+	worthACall   = 5                   // unmade passages to wait for while some are ready
 	booksAhead   = 3                   // and books in turn to keep one ready for
 )
 
@@ -23,29 +26,40 @@ type turns struct {
 
 // turns finds the reader's current book: the one in review with the newest highlight. A Kindle
 // import gives a whole library the same time, so its highlights only count when they come at
-// least a day after the book's first.
+// least a day after the book's first. They have the time of the sync, which can bring several books
+// at once, so Amazon's date for the book counts when it's earlier, then how many are new.
 func (s store) turns(ctx context.Context, userID int64, now time.Time) (turns, error) {
+	since := now.Add(-readingFor).Unix()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.book_id,
-			COALESCE((SELECT max(h.created_at) FROM highlights h WHERE h.book_id = r.book_id AND (h.kindle_id IS NULL
-				OR h.created_at >= 86400 + (SELECT min(k.created_at) FROM highlights k WHERE k.book_id = r.book_id AND k.kindle_id IS NOT NULL))), 0),
+			COALESCE((SELECT max(h.created_at) FROM highlights h WHERE h.book_id = r.book_id AND h.kindle_id IS NULL), 0),
+			COALESCE((SELECT max(h.created_at) FROM highlights h WHERE h.book_id = r.book_id AND h.kindle_id IS NOT NULL
+				AND h.created_at >= 86400 + (SELECT min(k.created_at) FROM highlights k WHERE k.book_id = r.book_id AND k.kindle_id IS NOT NULL)), 0),
+			COALESCE((SELECT k.annotated FROM books b JOIN kindle_books k ON k.user_id = b.user_id AND k.asin = b.kindle_asin WHERE b.id = r.book_id), ''),
+			(SELECT count(*) FROM highlights h WHERE h.book_id = r.book_id AND h.created_at > ?),
 			COALESCE((SELECT max(m.created_at) FROM review_marks m JOIN review_ideas i ON i.id = m.idea_id
 				WHERE i.book_id = r.book_id AND m.card_before = ''), 0) AS asked
-		FROM review_books r WHERE r.user_id = ? ORDER BY asked, r.added_at, r.book_id`, userID)
+		FROM review_books r WHERE r.user_id = ? ORDER BY asked, r.added_at, r.book_id`, since, userID)
 	if err != nil {
 		return turns{}, err
 	}
 	defer rows.Close()
 	var t turns
-	newest := now.Add(-readingFor).Unix()
+	newest, most := since, 0
 	for rows.Next() {
-		var book, read, asked int64
-		if err := rows.Scan(&book, &read, &asked); err != nil {
+		var book, read, synced, asked int64
+		var annotated string
+		var recent int
+		if err := rows.Scan(&book, &read, &synced, &annotated, &recent, &asked); err != nil {
 			return turns{}, err
 		}
 		t.others = append(t.others, book)
-		if read > newest {
-			t.current, newest = book, read
+		if day, ok := kindle.ParseDay(annotated); ok {
+			synced = min(synced, day.AddDate(0, 0, 1).Unix())
+		}
+		read = max(read, synced-synced%3600) // one sync's books, seconds apart, are as new as each other
+		if read > newest || read == newest && read > since && (recent > most || recent == most && book < t.current) {
+			t.current, newest, most = book, read, recent
 		}
 	}
 	if i := slices.Index(t.others, t.current); i >= 0 {
@@ -140,9 +154,9 @@ func (t turns) pick(unasked []*question, asked map[int64]int, n int) []*question
 }
 
 // next is the book to prepare ideas of, 0 = none needs it. Enough should be ready of the current
-// book, and one of each of the next books in turn; a book with nothing left to give is passed over.
+// book, and one of each of the next books in turn, without a call for every highlight saved; a book with nothing left to give is passed over.
 func (t turns) next(ready, unmade map[int64]int) int64 {
-	if t.current != 0 && ready[t.current] < readyCurrent && unmade[t.current] > 0 {
+	if n := unmade[t.current]; t.current != 0 && (ready[t.current] == 0 && n > 0 || ready[t.current] < readyCurrent && n >= worthACall) {
 		return t.current
 	}
 	ahead, all := 0, 0

@@ -197,8 +197,8 @@ func TestPreparesInTurn(t *testing.T) {
 	}
 }
 
-// Sixty days of a library like a real one: ten books, two thousand highlights, one being read.
-func TestSixtyDays(t *testing.T) {
+// Half a year of a library like a real one: ten books, two thousand highlights, one being read.
+func TestHalfAYear(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
 	}
@@ -209,19 +209,17 @@ func TestSixtyDays(t *testing.T) {
 		ids = append(ids, h.shelved(c, fmt.Sprintf("Book %d", i), 200, 30, true))
 	}
 	h.review(c, ids...)
-	fresh, most := map[string]int{}, 0
-	for day := range 60 {
+	fresh, last, calls, late := map[string]int{}, map[string]int{}, 0, 0
+	for day := range 180 {
 		before := h.ai.count("ideas")
 		h.made(ids[0], "Now", 3, 0, false)
 		items := h.session(c, "").list("items")
-		if len(items) > 5 {
-			t.Fatalf("day %d: %d questions", day, len(items))
-		}
 		n := 0
 		for i, it := range items {
 			if h.count(`SELECT card = '' FROM review_ideas WHERE id = ?`, int64(it["ideaId"].(float64))) == 1 {
 				n++
 				fresh[titles(items)[i]]++
+				last[titles(items)[i]] = day
 			}
 			m := GotIt
 			if (day+i)%8 == 0 {
@@ -229,20 +227,95 @@ func TestSixtyDays(t *testing.T) {
 			}
 			expect(t, h.mark(c, it, m), 200, "")
 		}
-		if n > 3 {
-			t.Fatalf("day %d: %d new", day, n)
+		if n > 3 || len(items) > 5 {
+			t.Fatalf("day %d: %d questions, %d new", day, len(items), n)
 		}
-		most = max(most, h.ai.count("ideas")-before)
+		calls = max(calls, h.ai.count("ideas")-before)
+		late = max(late, h.count(`SELECT count(*) FROM review_ideas WHERE due_at > 0 AND due_at < ?`, h.svc.now().AddDate(0, 0, -3).Unix()))
 		h.later(24 * time.Hour)
 	}
-	due := h.count(`SELECT count(*) FROM review_ideas WHERE due_at > 0 AND due_at < ?`, h.svc.now().Unix())
-	t.Logf("new ideas by book %v; %d due and waiting after 60 days; at most %d AI calls to prepare in a day, %d in all", fresh, due, most, h.ai.count("ideas"))
-	if fresh["Now"] < 45 || len(fresh) != 10 || most > dailyBatches {
-		t.Fatal("the current book should have about two in three")
+	total := 0
+	for _, n := range fresh {
+		total += n
 	}
-	for title, n := range fresh {
-		if title != "Now" && n < 2 {
-			t.Errorf("%s was heard from %d times in 60 days", title, n)
+	t.Logf("%d new ideas by book %v; at most %d over 3 days late; at most %d AI calls to prepare in a day, %d in all", total, fresh, late, calls, h.ai.count("ideas"))
+	if late > 3 {
+		t.Errorf("up to %d ideas were over 3 days late", late)
+	}
+	if share := float64(fresh["Now"]) / float64(total); share < 0.55 || share > 0.75 {
+		t.Errorf("the current book had %.0f%% of new ideas, want about two in three", 100*share)
+	}
+	for _, b := range titlesOf(9) {
+		if last[b] < 120 {
+			t.Errorf("%s was last given a new idea on day %d of 180", b, last[b])
+		}
+	}
+	if calls > dailyBatches {
+		t.Errorf("%d AI calls in a day", calls)
+	}
+}
+
+func titlesOf(n int) (out []string) {
+	for i := range n {
+		out = append(out, fmt.Sprintf("Book %d", i))
+	}
+	return out
+}
+
+// After a long time away, what's due comes before anything new.
+func TestNoPlaceKeptWhileFarBehind(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	h.review(c, h.shelved(c, "Due", 18, 1, false)) // being read, so prepared all at once
+	h.look()
+	for i, id := range h.ideas() {
+		h.seen(id, 30+i)
+	}
+	h.review(c, append([]int{h.shelved(c, "Now", 8, 0, false)}, 1)...)
+	for left := 5; left > 0; left-- {
+		items := h.session(c, "").list("items")
+		if got := titles(items); len(got) != left || slices.Contains(got, "Now") {
+			t.Fatalf("%d left today: %v", left, got)
+		}
+		h.mark(c, items[0], GotIt)
+	}
+}
+
+// One sync brings several Kindle books. The one read is the last highlighted, by Amazon's date,
+// else the one with most that's new, not the last to arrive.
+func TestCurrentBookAfterOneSync(t *testing.T) {
+	for _, tc := range []struct{ name, much, little, want string }{
+		{"dated", "Saturday January 2, 2027", "Sunday January 3, 2027", "Little"},
+		{"same day", "Sunday January 3, 2027", "Sunday January 3, 2027", "Much"},
+		{"dates we can't read", "gisteren", "vandaag", "Much"},
+	} {
+		h := newHarness(t)
+		c := h.signIn("a@example.com")
+		much, little := h.shelved(c, "Much", 2, 30, true), h.shelved(c, "Little", 2, 30, true)
+		h.made(much, "Much", 9, 0, true)
+		h.later(2 * time.Second)
+		h.made(little, "Little", 1, 0, true)
+		for id, day := range map[int]string{much: tc.much, little: tc.little} {
+			h.db.Exec(`UPDATE books SET kindle_asin = 'B' || id WHERE id = ?`, id)
+			h.db.Exec(`INSERT INTO kindle_books (user_id, asin, annotated, seen_at, read_at) VALUES (1, 'B' || ?, ?, 1, 1)`, id, day)
+		}
+		h.review(c, much, little)
+		want := map[string]int{"Much": much, "Little": little}[tc.want]
+		if got := h.reading(c); !slices.Equal(got, []int{want}) {
+			t.Errorf("%s: reading %v, want %s (%d)", tc.name, got, tc.want, want)
+		}
+	}
+}
+
+// A highlight or two at a time isn't worth an AI call while the book has something ready.
+func TestPreparesInWorthwhileBatches(t *testing.T) {
+	for _, tc := range []struct {
+		ready, unmade int
+		want          int64
+	}{{4, 9, 0}, {3, 4, 0}, {3, 5, 1}, {0, 1, 1}, {0, 0, 0}} {
+		turn := turns{current: 1, others: []int64{2}}
+		if got := turn.next(map[int64]int{1: tc.ready, 2: 9}, map[int64]int{1: tc.unmade, 2: 9}); got != tc.want {
+			t.Errorf("%d ready, %d unmade: prepares book %d, want %d", tc.ready, tc.unmade, got, tc.want)
 		}
 	}
 }
@@ -251,7 +324,7 @@ func TestSixtyDays(t *testing.T) {
 func TestKeptPlaceTakesTurns(t *testing.T) {
 	h := newHarness(t)
 	c := h.signIn("a@example.com")
-	due := h.shelved(c, "Due", 8, 30, true)
+	due := h.shelved(c, "Due", 6, 30, true)
 	h.review(c, due)
 	known := h.ideas()
 	h.review(c, due, h.shelved(c, "Now", 12, 0, false), h.shelved(c, "X", 8, 30, true), h.shelved(c, "Y", 8, 40, true))

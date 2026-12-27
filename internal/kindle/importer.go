@@ -77,15 +77,15 @@ func unchanged(last bookRead, annotated string) bool {
 	if annotated == "" || annotated != last.annotated {
 		return false
 	}
-	day, ok := parseDay(annotated)
+	day, ok := ParseDay(annotated)
 	if !ok {
 		day = last.seenAt // a language we can't read: count from when this date first showed up
 	}
 	return !last.readAt.Before(day.Add(settle))
 }
 
-// parseDay reads Amazon's English dates, "Monday December 21, 2026" or "Monday 21 December 2026".
-func parseDay(s string) (time.Time, bool) {
+// ParseDay reads Amazon's English dates, "Monday December 21, 2026" or "Monday 21 December 2026".
+func ParseDay(s string) (time.Time, bool) {
 	if first, rest, ok := strings.Cut(s, " "); ok && strings.HasSuffix(strings.TrimSuffix(first, ","), "day") {
 		s = rest
 	}

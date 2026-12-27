@@ -109,12 +109,12 @@ func (s *Service) remind(ctx context.Context) {
 		if ahead > prepareAhead || !r.dueOn(at) {
 			continue
 		}
-		today, err := s.today(ctx, r.userID, false)
+		today, err := s.today(ctx, r.userID, false, later(at, s.now()))
 		if err != nil {
 			log.Printf("review: reminder for reader %d: %v", r.userID, err)
 			continue
 		}
-		if today.DoneToday > 0 && r.sameDay(at, s.now()) {
+		if today.DoneToday > 0 {
 			continue
 		}
 		if ahead > 0 || len(today.Items) == 0 { // the next check sends it, if there's something by then
@@ -161,9 +161,9 @@ func (s *Service) remind(ctx context.Context) {
 }
 
 // places says who gets the emails left today (UTC, as the mail plan counts) when more readers are
-// due one than that: those who have waited longest, whatever their hour, or the early hours would
-// take them all every day. nil = there's one for everybody. A place whose reader reviews before
-// their hour goes to the next in line, if their hour isn't over.
+// due one than that: those longest without an email or a review, whatever their hour, or the early
+// hours would take them all every day. nil = there's one for everybody. A place whose reader
+// reviews before their hour goes to the next in line, if their hour isn't over.
 func (s *Service) places(ctx context.Context, list []reminded) (map[int64]bool, error) {
 	now := s.now()
 	y, m, d := now.UTC().Date()
@@ -187,13 +187,12 @@ func (s *Service) places(ctx context.Context, list []reminded) (map[int64]bool, 
 		if len(out) >= left {
 			break
 		}
-		today, err := s.today(ctx, r.userID, false)
+		today, err := s.today(ctx, r.userID, false, later(r.next(now), now)) // which may be tomorrow, for them
 		if err != nil {
 			log.Printf("review: reminder for reader %d: %v", r.userID, err)
 			continue
 		}
-		// Having reviewed today says nothing against a reminder for tomorrow.
-		if today.DoneToday > 0 && !r.sameDay(r.next(now), now) || today.DoneToday == 0 && len(today.Items) > 0 {
+		if today.DoneToday == 0 && len(today.Items) > 0 {
 			out[r.userID] = true
 		}
 	}
@@ -282,7 +281,12 @@ func (r reminded) dueOn(at time.Time) bool {
 	return !date(time.Unix(r.emailedAt, 0), r.zone).AddDate(0, 0, gap).After(date(at, r.zone))
 }
 
-func (r reminded) sameDay(a, b time.Time) bool { return date(a, r.zone).Equal(date(b, r.zone)) }
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
 
 // date is the reader's calendar date, to count days by: where clocks change at midnight, a day
 // can start at 1 am.
@@ -293,13 +297,14 @@ func date(t time.Time, zone string) time.Time {
 
 var errFull = errors.New("review: today's reminders are sent")
 
-// reminded lists the readers whose reminders are on and not paused, longest waiting first.
+// reminded lists the readers whose reminders are on and not paused, those longest without an
+// email or a review first: someone who reviews every day before their hour isn't waiting for one.
 func (s store) reminded(ctx context.Context) ([]reminded, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.id, u.created_at, u.email, r.time_zone, r.email_hour, r.ignored, r.emailed_at
 		FROM review_settings r JOIN users u ON u.id = r.user_id
 		WHERE r.email_on = 1 AND r.ignored < ? AND u.email_verified_at IS NOT NULL
-		ORDER BY r.emailed_at, u.id`, pausedAt)
+		ORDER BY max(r.emailed_at, COALESCE((SELECT max(m.created_at) FROM review_marks m WHERE m.user_id = u.id), 0)), u.id`, pausedAt)
 	if err != nil {
 		return nil, err
 	}

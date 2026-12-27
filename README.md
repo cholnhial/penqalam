@@ -120,7 +120,8 @@ After 100 repeat reviews the gaps also follow the reader's own memory (`tune.go`
   once more at the end.
 - **Which book** (`turns.go`): of the new ones, 2 are from the book being read (the newest highlights
   in the last 14 days) and 1 from the others in turn. One place a
-  day is kept for a new one however many are due: twice for the book being read, then once for another.
+  day is kept for a new one, twice for the book being read and then once for another, unless more
+  than 10 are due. A Kindle book's first import doesn't count as reading it; later syncs do.
 - **What's sent:** nothing until the reader chooses books. Then those books' highlights, notes,
   titles and authors, and the answers they write, go through OpenRouter, on the community key while
   it has credit (30 review calls a reader a day), else on the reader's own key.
@@ -203,8 +204,8 @@ without a review they turn weekly, and after 4 weekly ones they pause until the 
 The server looks every quarter of an hour by the clock, prepares the questions of anyone whose hour
 is 15 minutes away, and sends up to 3 hours late if it was down.
 `REVIEW_EMAILS_PER_DAY` is the limit across all readers. The default suits Mailjet's free plan (200
-emails a day). When more readers are due one than that, those who have waited longest get them,
-whatever their hour, and the log says so: move to a bigger plan and raise it.
+emails a day). When more readers are due one than that, those longest without an email or a
+review get them, whatever their hour, and the log says so: move to a bigger plan and raise it.
 
 Send yourself a test email with the current settings:
 

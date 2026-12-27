@@ -220,7 +220,7 @@ func (s *Service) handleRetry(w http.ResponseWriter, r *http.Request) {
 		fail(w, "retry", err)
 		return
 	}
-	start, _, err := s.day(ctx, u.ID)
+	start, _, err := s.day(ctx, u.ID, s.now())
 	if err != nil {
 		fail(w, "retry", err)
 		return

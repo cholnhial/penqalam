@@ -508,14 +508,13 @@ func TestReminderFairTurns(t *testing.T) {
 	}
 }
 
-// A place can be for tomorrow where the reader lives, and having reviewed today doesn't lose it.
+// A place can be for tomorrow where the reader lives.
 func TestReminderFairAcrossZones(t *testing.T) {
 	h := newHarness(t) // 9 am, 8 pm in Sydney
 	a := h.reader("a", 6)
 	h.reader("b", 1)
 	h.settings(a, map[string]any{"timeZone": "Australia/Sydney"})
 	h.db.Exec(`UPDATE review_settings SET emailed_at = 1 WHERE user_id = 2`)
-	expect(t, h.mark(a, h.session(a, "").list("items")[0], GotIt), 200, "")
 	h.svc.reminders.PerDay = 1
 	h.round()
 	if len(h.post.sent) != 0 {
@@ -526,4 +525,64 @@ func TestReminderFairAcrossZones(t *testing.T) {
 	if got := h.post.to(); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("sent %v", got)
 	}
+}
+
+// Someone who reviews every evening before their hour never needs a reminder, and mustn't keep
+// a place from someone whose hour is over by then.
+func TestReminderPlaceNotHeldByEarlyReviewers(t *testing.T) {
+	h := newHarness(t)
+	h.later(-9 * time.Hour) // midnight
+	a := h.reader("a", 30)
+	h.reader("b", 1)
+	h.settings(a, map[string]any{"hour": 20})
+	h.db.Exec(`UPDATE review_settings SET ignored = -100`)
+	h.svc.reminders.PerDay = 1
+	for range 7 {
+		for hour := range 24 {
+			if hour == 18 {
+				if items := h.session(a, "").list("items"); len(items) > 0 {
+					h.mark(a, items[0], GotIt)
+				}
+			}
+			h.round()
+			h.later(time.Hour)
+		}
+	}
+	if got := h.post.to(); len(got) < 6 || slices.Contains(got, "a") {
+		t.Fatalf("in seven days: %v; b should have nearly all", got)
+	}
+}
+
+// No place is held for tomorrow by someone with nothing to ask then.
+func TestReminderPlaceNeedsAQuestionTomorrow(t *testing.T) {
+	h := newHarness(t) // 9 am, 8 pm in Sydney
+	a := h.reader("a", 1)
+	h.reader("b", 1)
+	h.settings(a, map[string]any{"timeZone": "Australia/Sydney"})
+	expect(t, h.mark(a, h.session(a, "").list("items")[0], GotIt), 200, "") // back in 3 days
+	h.svc.reminders.PerDay = 1
+	h.round()
+	if got := h.post.to(); !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("sent %v", got)
+	}
+}
+
+// The loop itself keeps to the clock: started just before 8, it sends at 8 and not 15 minutes on.
+func TestReminderLoopFollowsTheClock(t *testing.T) {
+	h := newHarness(t)
+	h.reader("a", 1)
+	h.later(-time.Hour - time.Millisecond) // 7:59:59.999
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.svc.RunReminders(ctx, 15*time.Minute); close(done) }()
+	defer func() { stop(); <-done }()
+	time.Sleep(300 * time.Millisecond) // the round at the start has been, and found nobody
+	h.later(2 * time.Second)
+	for range 40 {
+		if h.count(`SELECT COALESCE(sum(sent), 0) FROM review_emails`) == 1 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("nothing sent just after the hour")
 }

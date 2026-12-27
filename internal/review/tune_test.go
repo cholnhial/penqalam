@@ -144,3 +144,28 @@ func TestMarksUseTheReadersOwnPace(t *testing.T) {
 		t.Errorf("a corrected mark: %v days, want 2", got)
 	}
 }
+
+// The number follows a reader who changes: only the latest reviews count.
+func TestTuneUsesTheLatest(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	h.review(c, h.book(c, "Bees", passages(1, "bees")...))
+	h.missedBefore(1, tuneLatest)
+	h.db.Exec(`UPDATE review_marks SET mark = 'got_it', created_at = created_at + 60`)
+	h.missedBefore(1, 50) // written later, but older
+	h.db.Exec(`UPDATE review_marks SET created_at = created_at - 60 WHERE mark = 'missed'`)
+	tx, err := h.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	past, err := repeatsOf(t.Context(), tx, 1)
+	if err != nil || len(past) != tuneLatest {
+		t.Fatalf("%d reviews, %v", len(past), err)
+	}
+	for _, r := range past {
+		if !r.remembered {
+			t.Fatal("an older review was counted")
+		}
+	}
+}
