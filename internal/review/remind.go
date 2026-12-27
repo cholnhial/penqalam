@@ -21,10 +21,11 @@ import (
 )
 
 const (
-	lateBy       = 3 * time.Hour // how late a reminder may still go; after that, the next day
-	dailyUntil   = 3             // reminders ignored before they turn weekly
-	pausedAt     = 7             // and before they pause until the next review
-	sendFailures = 3             // in a row, before a round gives up
+	prepareAhead = 15 * time.Minute // how long before their hour a reader's questions are prepared
+	lateBy       = 3 * time.Hour    // how late a reminder may still go; after that, the next day
+	dailyUntil   = 3                // reminders ignored before they turn weekly
+	pausedAt     = 7                // and before they pause until the next review
+	sendFailures = 3                // in a row, before a round gives up
 	sendTimeout  = 45 * time.Second
 	stopContext  = "review-unsubscribe"
 )
@@ -62,18 +63,23 @@ func (s *Service) UseReminders(r Reminders) { s.reminders = r }
 
 func (s *Service) remindersOn() bool { return s.reminders.PerDay > 0 }
 
+// untilCheck is the time until just after the next multiple of every on the clock, so that a
+// reminder leaves on the hour whenever the server was started.
+func untilCheck(now time.Time, every time.Duration) time.Duration {
+	return now.Truncate(every).Add(every + time.Second).Sub(now)
+}
+
 var address = regexp.MustCompile(`[^\s<>"]+@[^\s<>"]+`)
 
-// RunReminders sends the reminders that are due, now and at every interval, until ctx ends.
+// RunReminders sends the reminders that are due, now and at every multiple of interval on the
+// clock, until ctx ends.
 func (s *Service) RunReminders(ctx context.Context, interval time.Duration) {
-	t := time.NewTicker(interval)
-	defer t.Stop()
 	for {
 		s.remind(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(untilCheck(s.now(), interval)):
 		}
 	}
 }
@@ -88,12 +94,19 @@ func (s *Service) remind(ctx context.Context) {
 		log.Printf("review: reminders: %v", err)
 		return
 	}
+	places, err := s.places(ctx, list)
+	if err != nil {
+		log.Printf("review: reminders: %v", err)
+		return
+	}
 	sent, failed := 0, 0
 	for _, r := range list {
 		if ctx.Err() != nil || failed == sendFailures {
 			break
 		}
-		if !r.due(s.now()) {
+		at := r.next(s.now())
+		ahead := at.Sub(s.now())
+		if ahead > prepareAhead || !r.dueOn(at) {
 			continue
 		}
 		today, err := s.today(ctx, r.userID, false)
@@ -101,20 +114,25 @@ func (s *Service) remind(ctx context.Context) {
 			log.Printf("review: reminder for reader %d: %v", r.userID, err)
 			continue
 		}
-		if today.DoneToday > 0 || len(today.Items) == 0 {
+		if today.DoneToday > 0 && r.sameDay(at, s.now()) {
+			continue
+		}
+		if ahead > 0 || len(today.Items) == 0 { // the next check sends it, if there's something by then
+			s.prepareIfNeeded(ctx, r.userID)
 			continue
 		}
 		now := s.now()
 		day := now.UTC().Format(time.DateOnly)
+		if places != nil && !places[r.userID] {
+			s.logFull(day)
+			continue
+		}
 		// Counted before it's sent, so a restart can't send it twice.
 		switch err := s.store.claimReminder(ctx, r, day, s.reminders.PerDay, now.Unix()); {
 		case errors.Is(err, errNotFound): // turned off a moment ago
 			continue
 		case errors.Is(err, errFull):
-			if s.fullDay != day {
-				s.fullDay = day
-				log.Printf("review: today's %d reminders are sent and more are waiting; a bigger mail plan allows a higher REVIEW_EMAILS_PER_DAY", s.reminders.PerDay)
-			}
+			s.logFull(day)
 			logSent(sent)
 			return
 		case err != nil:
@@ -140,6 +158,53 @@ func (s *Service) remind(ctx context.Context) {
 		sent, failed = sent+1, 0
 	}
 	logSent(sent)
+}
+
+// places says who gets the emails left today (UTC, as the mail plan counts) when more readers are
+// due one than that: those who have waited longest, whatever their hour, or the early hours would
+// take them all every day. nil = there's one for everybody. A place whose reader reviews before
+// their hour goes to the next in line, if their hour isn't over.
+func (s *Service) places(ctx context.Context, list []reminded) (map[int64]bool, error) {
+	now := s.now()
+	y, m, d := now.UTC().Date()
+	end := time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC)
+	sent, err := s.store.sentOn(ctx, now.UTC().Format(time.DateOnly))
+	if err != nil {
+		return nil, err
+	}
+	var waiting []reminded
+	for _, r := range list {
+		if at := r.next(now); at.Before(end) && r.dueOn(at) {
+			waiting = append(waiting, r)
+		}
+	}
+	left := s.reminders.PerDay - sent
+	if len(waiting) <= left {
+		return nil, nil
+	}
+	out := map[int64]bool{}
+	for _, r := range waiting {
+		if len(out) >= left {
+			break
+		}
+		today, err := s.today(ctx, r.userID, false)
+		if err != nil {
+			log.Printf("review: reminder for reader %d: %v", r.userID, err)
+			continue
+		}
+		// Having reviewed today says nothing against a reminder for tomorrow.
+		if today.DoneToday > 0 && !r.sameDay(r.next(now), now) || today.DoneToday == 0 && len(today.Items) > 0 {
+			out[r.userID] = true
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) logFull(day string) {
+	if s.fullDay != day {
+		s.fullDay = day
+		log.Printf("review: more readers are due a reminder today than the %d allowed, so they take turns; a bigger mail plan allows a higher REVIEW_EMAILS_PER_DAY", s.reminders.PerDay)
+	}
 }
 
 func logSent(n int) {
@@ -172,12 +237,15 @@ func (s *Service) sendReminder(ctx context.Context, r reminded, today *session) 
 	})
 }
 
-// inWindow says whether now is within lateBy after the hour, on the reader's own clock and day.
-func inWindow(now time.Time, zone string, hour int) bool {
-	local := now.In(location(zone))
+// next is the reader's hour, on their own clock: today's until lateBy after it, then tomorrow's.
+func (r reminded) next(now time.Time) time.Time {
+	local := now.In(location(r.zone))
 	y, m, d := local.Date()
-	since := now.Sub(time.Date(y, m, d, hour, 0, 0, 0, local.Location()))
-	return since >= 0 && since < lateBy
+	at := time.Date(y, m, d, r.hour, 0, 0, 0, local.Location())
+	if now.Sub(at) >= lateBy {
+		at = time.Date(y, m, d+1, r.hour, 0, 0, 0, local.Location())
+	}
+	return at
 }
 
 func hourName(h int) string {
@@ -205,17 +273,16 @@ type reminded struct {
 // account's number can be given to a new one.
 func (r reminded) account() string { return fmt.Sprintf("%d|%d", r.userID, r.created) }
 
-// due: at their hour, once a day; weekly after a few they ignored.
-func (r reminded) due(now time.Time) bool {
-	if !inWindow(now, r.zone, r.hour) {
-		return false
-	}
+// dueOn: once a day; weekly after a few they ignored.
+func (r reminded) dueOn(at time.Time) bool {
 	gap := 1
 	if r.ignored >= dailyUntil {
 		gap = 7
 	}
-	return !date(time.Unix(r.emailedAt, 0), r.zone).AddDate(0, 0, gap).After(date(now, r.zone))
+	return !date(time.Unix(r.emailedAt, 0), r.zone).AddDate(0, 0, gap).After(date(at, r.zone))
 }
+
+func (r reminded) sameDay(a, b time.Time) bool { return date(a, r.zone).Equal(date(b, r.zone)) }
 
 // date is the reader's calendar date, to count days by: where clocks change at midnight, a day
 // can start at 1 am.
@@ -246,6 +313,12 @@ func (s store) reminded(ctx context.Context) ([]reminded, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// sentOn is how many reminders have gone on a day (UTC).
+func (s store) sentOn(ctx context.Context, day string) (n int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(sum(sent), 0) FROM review_emails WHERE day = ?`, day).Scan(&n)
+	return n, err
 }
 
 // claimReminder counts the reminder as sent, or gives errFull when the day's are used up.

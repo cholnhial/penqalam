@@ -175,7 +175,7 @@ func TestReminderHour(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := inWindow(at, tc.zone, tc.hour); got != tc.want {
+		if got := !(reminded{zone: tc.zone, hour: tc.hour}).next(at).After(at); got != tc.want {
 			t.Errorf("%s at %d: %s = %v", tc.zone, tc.hour, tc.at, got)
 		}
 	}
@@ -380,16 +380,150 @@ func TestReminderDayStartsLate(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := reminded{zone: zone, hour: 8, emailedAt: at.AddDate(0, 0, -1).Unix()}
-		if !r.due(at) {
+		if !r.dueOn(at) {
 			t.Errorf("%s: not due the day after", zone)
 		}
 		r.emailedAt = at.Add(-time.Minute).Unix()
-		if r.due(at) {
+		if r.dueOn(at) {
 			t.Errorf("%s: due twice in a day", zone)
 		}
 		r.ignored, r.emailedAt = 3, at.AddDate(0, 0, -6).Unix()
-		if r.due(at) || !r.due(at.AddDate(0, 0, 1)) {
+		if r.dueOn(at) || !r.dueOn(at.AddDate(0, 0, 1)) {
 			t.Errorf("%s: weekly should be 7 days", zone)
 		}
+	}
+}
+
+func TestReminderChecksOnTheQuarterHour(t *testing.T) {
+	for in, want := range map[string]string{"12:13:26": "12:15:01", "12:15:01": "12:30:01", "11:59:59": "12:00:01", "23:50:00": "00:00:01"} {
+		at, _ := time.Parse(time.TimeOnly, in)
+		if got := at.Add(untilCheck(at, 15*time.Minute)).Format(time.TimeOnly); got != want {
+			t.Errorf("after %s: %s, want %s", in, got, want)
+		}
+	}
+}
+
+// Someone who hasn't opened Penqalam for a while still has a question at their hour.
+func TestReminderPreparesFirst(t *testing.T) {
+	start := func(change map[string]any) (*harness, *http.Cookie) {
+		h := newHarness(t) // 9 am
+		c := h.reader("a", 1)
+		h.db.Exec(`DELETE FROM review_ideas`)
+		h.ai.set(func(f *fakeAI) { f.asked = nil })
+		h.settings(c, change)
+		return h, c
+	}
+	round := func(h *harness) { h.round(); h.svc.jobs.Wait() }
+
+	h, _ := start(map[string]any{"hour": 10})
+	h.later(44 * time.Minute)
+	round(h)
+	if h.ai.count("ideas") != 0 {
+		t.Fatal("prepared too early")
+	}
+	h.later(time.Minute) // 9:45
+	round(h)
+	if h.ai.count("ideas") != 1 || len(h.post.sent) != 0 {
+		t.Fatalf("15 minutes before: %d calls, %d sent", h.ai.count("ideas"), len(h.post.sent))
+	}
+	h.later(15 * time.Minute)
+	round(h)
+	if len(h.post.sent) != 1 || h.ai.count("ideas") != 1 {
+		t.Fatalf("on the hour: %d sent, %d calls", len(h.post.sent), h.ai.count("ideas"))
+	}
+
+	h, _ = start(map[string]any{"hour": 8}) // its hour has come with nothing ready
+	round(h)
+	h.later(15 * time.Minute)
+	round(h)
+	if len(h.post.sent) != 1 {
+		t.Fatal("not sent at the next check")
+	}
+
+	for name, setUp := range map[string]func(h *harness, c *http.Cookie){
+		"off":    func(h *harness, c *http.Cookie) { h.settings(c, map[string]any{"emailOn": false}) },
+		"paused": func(h *harness, c *http.Cookie) { h.db.Exec(`UPDATE review_settings SET ignored = 7`) },
+		"not their week": func(h *harness, c *http.Cookie) {
+			h.db.Exec(`UPDATE review_settings SET ignored = 4, emailed_at = ?`, h.svc.now().Unix()-86400)
+		},
+		"already reviewed": func(h *harness, c *http.Cookie) {
+			h.db.Exec(`UPDATE review_settings SET ignored = 0`)
+			h.look()
+			h.mark(c, h.session(c, "").list("items")[0], GotIt)
+			h.highlight(c, 1, "Something new to prepare")
+			h.ai.set(func(f *fakeAI) { f.asked = nil })
+		},
+	} {
+		h, c := start(map[string]any{"hour": 10})
+		setUp(h, c)
+		h.later(45 * time.Minute)
+		round(h)
+		if n := h.ai.count("ideas"); n != 0 {
+			t.Errorf("%s: %d calls", name, n)
+		}
+	}
+}
+
+// More readers than emails: whoever has waited longest goes, whatever their hour.
+func TestReminderFairTurns(t *testing.T) {
+	h := newHarness(t)
+	h.later(-9 * time.Hour) // midnight
+	cookies := map[string]*http.Cookie{}
+	for i, name := range []string{"a", "b", "c", "d"} {
+		cookies[name] = h.reader(name, 1)
+		h.settings(cookies[name], map[string]any{"hour": 2 + 4*i})
+	}
+	h.db.Exec(`UPDATE review_settings SET ignored = -100`) // no backing off here
+	// Someone with nothing to ask about never holds a place.
+	h.settings(h.signIn("z@example.com"), map[string]any{"timeZone": "UTC", "emailOn": true, "hour": 3})
+	h.svc.reminders.PerDay = 2
+	day := func() []string {
+		before := len(h.post.sent)
+		for range 24 {
+			h.round()
+			h.later(time.Hour)
+		}
+		return h.post.to()[before:]
+	}
+	got := map[string]int{}
+	for range 5 {
+		sent := day()
+		if len(sent) != 2 {
+			t.Fatalf("%v sent in a day of 2", sent)
+		}
+		for _, name := range sent {
+			got[name]++
+		}
+	}
+	if len(got) != 4 || got["a"] != 3 || got["b"] != 3 || got["c"] != 2 || got["d"] != 2 {
+		t.Fatalf("over five days: %v", got)
+	}
+	// Whoever has reviewed today gives up their place.
+	expect(t, h.mark(cookies["c"], h.session(cookies["c"], "").list("items")[0], GotIt), 200, "")
+	if sent := day(); !slices.Equal(sent, []string{"a", "d"}) {
+		t.Fatalf("c has reviewed: %v", sent)
+	}
+	if n := strings.Count(h.logs.String(), "REVIEW_EMAILS_PER_DAY"); n != 6 {
+		t.Errorf("logged %d times in six days", n)
+	}
+}
+
+// A place can be for tomorrow where the reader lives, and having reviewed today doesn't lose it.
+func TestReminderFairAcrossZones(t *testing.T) {
+	h := newHarness(t) // 9 am, 8 pm in Sydney
+	a := h.reader("a", 6)
+	h.reader("b", 1)
+	h.settings(a, map[string]any{"timeZone": "Australia/Sydney"})
+	h.db.Exec(`UPDATE review_settings SET emailed_at = 1 WHERE user_id = 2`)
+	expect(t, h.mark(a, h.session(a, "").list("items")[0], GotIt), 200, "")
+	h.svc.reminders.PerDay = 1
+	h.round()
+	if len(h.post.sent) != 0 {
+		t.Fatalf("a has waited longer, but %v was sent", h.post.to())
+	}
+	h.later(12 * time.Hour)
+	h.round()
+	if got := h.post.to(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("sent %v", got)
 	}
 }

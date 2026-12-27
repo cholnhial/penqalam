@@ -198,9 +198,11 @@ was sent, in the footer).
 **Review reminders** (`internal/review/remind.go`): one question by email, for readers who ask for
 it, at their hour and only on days with something to review and nothing reviewed yet. After 3
 without a review they turn weekly, and after 4 weekly ones they pause until the next review.
+The server looks every quarter of an hour by the clock, prepares the questions of anyone whose hour
+is 15 minutes away, and sends up to 3 hours late if it was down.
 `REVIEW_EMAILS_PER_DAY` is the limit across all readers. The default suits Mailjet's free plan (200
-emails a day); when the log says the day's reminders ran out, move to a bigger plan and raise it, ideally before then: readers whose hour comes early in the UTC
-day are served first, so the same people would miss out each day.
+emails a day). When more readers are due one than that, those who have waited longest get them,
+whatever their hour, and the log says so: move to a bigger plan and raise it.
 
 Send yourself a test email with the current settings:
 
