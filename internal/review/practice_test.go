@@ -295,3 +295,65 @@ func TestForgettingMuchInPracticeClears(t *testing.T) {
 		t.Fatalf("%d still late after 40 days", n)
 	}
 }
+
+// Answers sent at the same moment can't get past the day's marking.
+func TestPracticeLimitHoldsAtOnce(t *testing.T) {
+	h, c, b := known(t, 1)
+	it := h.bookSession(c, b)[0]
+	hold := make(chan struct{})
+	h.ai.set(func(f *fakeAI) { f.asked, f.hold = nil, hold })
+	codes := make(chan int, practiceAI+5)
+	for range practiceAI + 5 {
+		go func() { codes <- h.practise(c, it, map[string]any{"answer": "right"}).code }()
+	}
+	for range 5 { // refused while the others are still being marked
+		select {
+		case code := <-codes:
+			if code != 409 {
+				t.Errorf("got %d, want 409", code)
+			}
+		case <-time.After(3 * time.Second):
+			close(hold)
+			t.Fatal("more answers than the limit are being marked")
+		}
+	}
+	close(hold)
+	for range practiceAI {
+		<-codes
+	}
+	if n := h.ai.count("mark"); n != practiceAI {
+		t.Fatalf("%d AI calls, want %d", n, practiceAI)
+	}
+}
+
+// An answer the AI couldn't mark doesn't use one up.
+func TestPracticeLimitCountsMarkedOnly(t *testing.T) {
+	h, c, b := known(t, 1)
+	it := h.bookSession(c, b)[0]
+	h.ai.set(func(f *fakeAI) { f.err = fmt.Errorf("down") })
+	for range practiceAI + 1 {
+		expect(t, h.practise(c, it, map[string]any{"answer": "right"}), 502, "review_failed")
+	}
+}
+
+// Tomorrow is the reader's own, and a page left open overnight can't undo or double anything.
+func TestPracticeTomorrowIsTheReaders(t *testing.T) {
+	h, c, b := known(t, 2) // 9 am, 8 pm in Sydney
+	h.settings(c, map[string]any{"timeZone": "Australia/Sydney"})
+	items := h.bookSession(c, b)
+	h.say(c, items[0], Missed)
+	if _, due := h.card(items[0]["ideaId"]); !due.Equal(time.Date(2027, 1, 4, 13, 0, 0, 0, time.UTC)) {
+		t.Fatalf("due %v, want midnight in Sydney", due)
+	}
+	h.later(5 * time.Hour) // 1 am there
+	got := h.session(c, "").list("items")
+	if len(got) != 1 || got[0]["ideaId"] != items[0]["ideaId"] {
+		t.Fatalf("asked %v", got)
+	}
+	expect(t, h.mark(c, got[0], GotIt), 200, "")
+	before, _ := h.card(items[0]["ideaId"])
+	h.say(c, items[0], Missed) // from yesterday's page
+	if after, _ := h.card(items[0]["ideaId"]); after.Stability != before.Stability {
+		t.Fatal("yesterday's page changed today's review")
+	}
+}

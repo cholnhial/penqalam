@@ -1,7 +1,7 @@
 <script lang="ts">
   // One question: the reader answers from memory, then sees how they did beside the passage. The
   // passage is always shown, because it is the truth and the AI's comment only help.
-  import { onMount, tick } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { toast } from 'svelte-sonner'
   import { Button } from '$lib/components/ui/button'
   import { ApiError, errorMessage } from '$lib/api'
@@ -34,7 +34,10 @@
 
   // Practice: marked, but the schedule stays as it is. The final mark goes with Next, so the
   // reader can first correct the AI.
-  const practice = $derived(item.counts === false && !again)
+  // svelte-ignore state_referenced_locally (keyed: one component per question)
+  const practice = item.counts === false && !again
+  // svelte-ignore state_referenced_locally
+  const questionId = item.questionId
 
   const names: Record<Mark, string> = { missed: 'Forgot', partly: 'Partly', got_it: 'Got it' }
   const marks = Object.keys(names) as Mark[]
@@ -131,6 +134,7 @@
       if (again) await retryQuestion(item.questionId, { mark: m })
       else if (!practice) await markQuestion(item.questionId, m)
       mark = m
+      sent = false
       changing = false
       clearDraft()
       if (phase !== 'done') show('done')
@@ -142,18 +146,29 @@
     }
   }
 
+  let sent = false
+  // Leaving instead of tapping Next keeps the mark too: Forgot has said when it comes back.
+  function leave() {
+    if (!practice || sent || !mark || dropped) return
+    sent = true
+    practiseQuestion(questionId, { mark }, true).catch(() => {})
+  }
+  onDestroy(leave)
+
   async function next() {
     if (busy) return
     if (practice && mark && !dropped) {
       busy = 'next'
       try {
-        await practiseQuestion(item.questionId, { mark })
+        if (!sent) await practiseQuestion(questionId, { mark })
+        sent = true
       } catch (e) {
         const gone = e instanceof ApiError && e.code === 'not_found' // nothing left to save
         if (!gone) {
           if (!relogin(e)) toast.error(errorMessage(e))
           return
         }
+        sent = true
       } finally {
         busy = null
       }
@@ -174,6 +189,8 @@
     }
   }
 </script>
+
+<svelte:window onpagehide={leave} />
 
 {#snippet choices()}
   <div class="flex flex-wrap gap-2" role="group" aria-label="How well did you remember it?">

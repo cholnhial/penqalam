@@ -133,8 +133,8 @@ After 100 repeat reviews the gaps also follow the reader's own memory (`tune.go`
 - **Reminders** are optional; see [Email](#email).
 
 API (`/api/review…`, signed in): `GET` (today at a glance), `GET|PUT books`,
-`GET books/{id}/stopped`, `GET session` (`?more=1` for another round),
-`POST questions/{id}/answer|mark|retry`, `PATCH ideas/{id}` (`{dropped}`), `GET|PUT settings`.
+`GET books/{id}/stopped|session`, `GET session` (`?more=1` for another round),
+`POST questions/{id}/answer|mark|retry|practice`, `PATCH ideas/{id}` (`{dropped}`), `GET|PUT settings`.
 `POST unsubscribe?token=…` needs no sign-in.
 
 ## The book (landing page)

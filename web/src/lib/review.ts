@@ -115,8 +115,8 @@ export const retryQuestion = (id: number, body: { answer: string } | { mark: Mar
 /** Every question of a book in review: today's first, then the rest as practice. */
 export const getBookSession = async (bookId: number) => (await api<{ items: Item[] }>('GET', `/review/books/${bookId}/session`)).items
 /** An answer to mark, or the final mark: only a final 'missed' can change the schedule. */
-export const practiseQuestion = (id: number, body: { answer: string; hinted: boolean } | { mark: Mark }) =>
-  api<Marked>('POST', `/review/questions/${id}/practice`, body)
+export const practiseQuestion = (id: number, body: { answer: string; hinted: boolean } | { mark: Mark }, leaving = false) =>
+  api<Marked>('POST', `/review/questions/${id}/practice`, body, leaving)
 export const setDropped = (ideaId: number, dropped: boolean) => api('PATCH', `/review/ideas/${ideaId}`, { dropped })
 
 /**

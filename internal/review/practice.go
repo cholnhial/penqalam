@@ -137,15 +137,15 @@ func (s *Service) handlePractice(w http.ResponseWriter, r *http.Request) {
 	}
 	out := &marked{Mark: in.Mark}
 	if !in.Mark.valid() {
-		if !s.practiceLeft(u.ID) {
+		if !s.claimPractice(u.ID) {
 			httpx.Error(w, http.StatusConflict, "review_limit", "Today’s practice marking is used up. Compare your answer with the passage and mark it yourself.")
 			return
 		}
 		if out, err = s.judge(ctx, u.ID, q, answer, q.kind, q.kind); err != nil {
+			s.unclaimPractice(u.ID)
 			aiFailed(w, err)
 			return
 		}
-		s.practiceMarked(u.ID)
 		if in.Hinted && out.Mark == GotIt {
 			out.Mark = Partly
 		}
@@ -157,22 +157,30 @@ func (s *Service) handlePractice(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"mark": out.Mark, "feedback": out.Feedback})
 }
 
-func (s *Service) practiceLeft(userID int64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := s.practice[userID]
-	return p.day != s.now().UTC().Format(time.DateOnly) || p.n < practiceAI
-}
-
-func (s *Service) practiceMarked(userID int64) {
+// claimPractice counts one of the day's marked answers before it's sent, or says there are none left.
+func (s *Service) claimPractice(userID int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, today := s.practice[userID], s.now().UTC().Format(time.DateOnly)
 	if p.day != today {
 		p = practiceDay{day: today}
 	}
+	if p.n >= practiceAI {
+		return false
+	}
 	p.n++
 	s.practice[userID] = p
+	return true
+}
+
+// unclaimPractice gives one back that the AI couldn't mark.
+func (s *Service) unclaimPractice(userID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.practice[userID]; p.n > 0 {
+		p.n--
+		s.practice[userID] = p
+	}
 }
 
 // ofBook lists the newest question of each idea of a book in review, newest highlights first.
