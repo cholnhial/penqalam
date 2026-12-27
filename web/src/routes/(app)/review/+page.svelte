@@ -16,8 +16,10 @@
   import {
     advance,
     currentItem,
+    getBookSession,
     getReview,
     getSession,
+    practiceRun,
     progress,
     sendTimeZone,
     startRun,
@@ -35,6 +37,7 @@
     | { kind: 'preparing' }
     | { kind: 'asking' }
     | { kind: 'end'; done: boolean; failed: boolean; more: Session | null }
+    | { kind: 'practised'; title: string }
   let view = $state<View>({ kind: 'loading' })
   let run = $state<Run>({ items: [], retry: [], at: 1, total: 0 })
   const now = $derived(currentItem(run))
@@ -59,8 +62,13 @@
 
   // The question in the reminder that was opened, asked first.
   let first = 0
+  // The book being practised, from /review?book=; 0 = today's review.
+  let book = $state(0)
+  const wantBook = () => Number(page.url.searchParams.get('book')) || 0
 
   onMount(() => {
+    book = wantBook()
+    if (book) return void practise()
     first = Number(page.url.searchParams.get('q')) || 0
     const want = page.url.searchParams.get('choose')
     if (want === null) start()
@@ -68,6 +76,11 @@
   })
   // Once the router is ready: on a direct load it isn't yet when the page mounts.
   afterNavigate(({ from, to }) => {
+    if (wantBook() !== book) {
+      book = wantBook()
+      return void (book ? practise() : start())
+    }
+    if (book) return // the address keeps the book, so a reload carries on with it
     if (page.url.search) replaceState('/review', {})
     if (from?.route.id === to?.route.id) refresh() // the rail's Review icon, tapped here
   })
@@ -82,6 +95,18 @@
       }),
     )
   }
+
+  const practise = () =>
+    attempt(async (mine) => {
+      view = { kind: 'loading' }
+      await sendTimeZone().catch(() => {}) // what's due today depends on it
+      const items = await getBookSession(book)
+      if (!mine()) return
+      if (!items.length) return void (view = { kind: 'practised', title: '' })
+      run = practiceRun(items)
+      view = { kind: 'asking' }
+      scrollTo({ top: 0 })
+    })
 
   const start = () =>
     attempt(async (mine) => {
@@ -133,8 +158,10 @@
   }
 
   function next(o: { mark: Mark | null; dropped: boolean }) {
+    const title = now?.item.book.title ?? ''
     run = advance(run, o)
     if (currentItem(run)) return scrollTo({ top: 0 })
+    if (book) return void (view = { kind: 'practised', title })
     // More may be ready by now: ideas are prepared a book at a time, and the first ones don't wait.
     attempt(async (mine) => {
       view = { kind: 'loading' }
@@ -147,14 +174,14 @@
 <svelte:head><title>Review · Penqalam</title></svelte:head>
 
 <div class="flex min-h-11 items-center justify-between">
-  <Button href="/library" variant="ghost" class="-ml-3 h-11 gap-2 px-3 text-muted-foreground">
-    <ArrowLeft class="size-4" /> Library
+  <Button href={book ? `/books/${book}` : '/library'} variant="ghost" class="-ml-3 h-11 gap-2 px-3 text-muted-foreground">
+    <ArrowLeft class="size-4" /> {book ? 'Back to the book' : 'Library'}
   </Button>
   <div class="flex items-center gap-3">
     {#if view.kind === 'asking'}
       <p class="text-sm text-muted-foreground tabular-nums" data-testid="progress">{progress(run)}</p>
     {/if}
-    {#if view.kind !== 'choose'}
+    {#if view.kind !== 'choose' && !book}
       <Button href="/review/books" variant="ghost" class="-mr-3 h-11 gap-2 px-3 text-muted-foreground"><LibraryBig class="size-4" /> Books</Button>
     {/if}
   </div>
@@ -167,7 +194,7 @@
 {:else if view.kind === 'error'}
   <div class="mt-8">
     <p class="text-destructive" role="alert">{view.message}</p>
-    <Button variant="outline" class="mt-4 h-11 px-5" onclick={start}>Try again</Button>
+    <Button variant="outline" class="mt-4 h-11 px-5" onclick={book ? practise : start}>Try again</Button>
   </div>
 {:else if view.kind === 'choose'}
   <ReviewBooks books={view.books} suggested={view.suggested} onsaved={chosen} />
@@ -178,11 +205,22 @@
     <p class="mx-auto mt-2 max-w-sm text-muted-foreground">Choosing ideas worth remembering from your highlights. The first time takes a little longer.</p>
   </div>
 {:else if view.kind === 'asking' && now}
-  <h1 class="sr-only">Today’s review</h1>
+  <h1 class="sr-only">{book ? `Practising ${now.item.book.title}` : 'Today’s review'}</h1>
   <div class="mt-4">
     {#key `${now.item.questionId} ${now.again}`}
       <ReviewQuestion item={now.item} again={now.again} onnext={next} />
     {/key}
+  </div>
+{:else if view.kind === 'practised'}
+  <div class="mx-auto mt-16 max-w-sm text-center">
+    {#if view.title}
+      <h1 class="font-serif text-3xl font-semibold text-balance">That’s every question from {view.title}</h1>
+      <p class="mt-2 text-muted-foreground">Your daily review carries on as usual.</p>
+    {:else}
+      <h1 class="font-serif text-2xl font-medium">No questions yet</h1>
+      <p class="mt-2 text-muted-foreground">They’re made from this book’s highlights as its turn comes.</p>
+    {/if}
+    <Button href={`/books/${book}`} class="mt-6 h-11 px-5 text-base">Back to the book</Button>
   </div>
 {:else if view.kind === 'end'}
   {@const more = view.more}

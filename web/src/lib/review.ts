@@ -17,6 +17,10 @@ export type Item = {
   note: string
   pageNumber: string
   book: { id: number; title: string; authors: string[] }
+  /** Only when practising a book. False: practice, which leaves the schedule alone. */
+  counts?: boolean
+  /** Practice, but forgetting it brings it back tomorrow. */
+  returns?: boolean
 }
 
 export type Overview = {
@@ -108,6 +112,11 @@ export const markQuestion = (id: number, mark: Mark) => api('POST', `/review/que
 /** The second try at a missed question. It changes neither the first mark nor the schedule. */
 export const retryQuestion = (id: number, body: { answer: string } | { mark: Mark }) =>
   api<Marked>('POST', `/review/questions/${id}/retry`, body)
+/** Every question of a book in review: today's first, then the rest as practice. */
+export const getBookSession = async (bookId: number) => (await api<{ items: Item[] }>('GET', `/review/books/${bookId}/session`)).items
+/** An answer to mark, or the final mark: only a final 'missed' can change the schedule. */
+export const practiseQuestion = (id: number, body: { answer: string; hinted: boolean } | { mark: Mark }) =>
+  api<Marked>('POST', `/review/questions/${id}/practice`, body)
 export const setDropped = (ideaId: number, dropped: boolean) => api('PATCH', `/review/ideas/${ideaId}`, { dropped })
 
 /**
@@ -138,6 +147,8 @@ export function startRun(s: Session, more = false, first = 0): Run {
   return { items, retry: s.retry, at: before + 1, total: before + s.items.length }
 }
 
+export const practiceRun = (items: Item[]): Run => ({ items, retry: [], at: 1, total: items.length })
+
 export function currentItem(r: Run): { item: Item; again: boolean } | null {
   if (r.items.length) return { item: r.items[0], again: false }
   if (r.retry.length) return { item: r.retry[0], again: true }
@@ -148,7 +159,7 @@ export function currentItem(r: Run): { item: Item; again: boolean } | null {
 export function advance(r: Run, { mark, dropped }: { mark: Mark | null; dropped: boolean }): Run {
   if (!r.items.length) return { ...r, retry: r.retry.slice(1) }
   const [asked, ...items] = r.items
-  return { ...r, items, at: r.at + 1, retry: mark === 'missed' && !dropped ? [...r.retry, asked] : r.retry }
+  return { ...r, items, at: r.at + 1, retry: mark === 'missed' && !dropped && asked.counts !== false ? [...r.retry, asked] : r.retry }
 }
 
 export const progress = (r: Run) => (r.items.length ? `${r.at} of ${r.total}` : r.retry.length ? 'Once more' : '')
@@ -193,6 +204,12 @@ export function sections<B extends Listed>(books: B[], learning: number[], q: st
 }
 
 const questions = (n: number) => (n === 1 ? '1 question' : `${n} questions`)
+
+/** The button on a book's page; '' when there's nothing to practise. */
+export function practiceLabel(s: BookStatus | undefined): string {
+  const n = s?.inReview ? s.ready + s.ideas : 0
+  return n ? `Practise ${questions(n)}` : ''
+}
 
 export function libraryCard(o: Overview): { title: string; detail: string } {
   if (!o.started) return { title: 'Remember what you read', detail: 'A few questions a day about your highlights' }

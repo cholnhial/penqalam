@@ -13,6 +13,7 @@
     clearDraft,
     loadDraft,
     markQuestion,
+    practiseQuestion,
     retryQuestion,
     saveDraft,
     setDropped,
@@ -31,6 +32,10 @@
     onnext: (o: { mark: Mark | null; dropped: boolean }) => void
   } = $props()
 
+  // Practice: marked, but the schedule stays as it is. The final mark goes with Next, so the
+  // reader can first correct the AI.
+  const practice = $derived(item.counts === false && !again)
+
   const names: Record<Mark, string> = { missed: 'Forgot', partly: 'Partly', got_it: 'Got it' }
   const marks = Object.keys(names) as Mark[]
 
@@ -41,7 +46,7 @@
   const draft = loadDraft(item.questionId)
   let text = $state(draft.text)
   let hinted = $state(draft.hinted)
-  let busy = $state<'check' | 'mark' | 'drop' | null>(null)
+  let busy = $state<'check' | 'mark' | 'drop' | 'next' | null>(null)
   let problem = $state('') // why it couldn't be marked
   let offerSelf = $state(false)
 
@@ -100,7 +105,11 @@
     problem = ''
     offerSelf = false
     try {
-      const r = again ? await retryQuestion(item.questionId, { answer }) : await answerQuestion(item.questionId, answer, hinted)
+      const r = again
+        ? await retryQuestion(item.questionId, { answer })
+        : practice
+          ? await practiseQuestion(item.questionId, { answer, hinted })
+          : await answerQuestion(item.questionId, answer, hinted)
       ;({ mark, feedback } = r)
       byAI = true
       clearDraft()
@@ -120,7 +129,7 @@
     problem = ''
     try {
       if (again) await retryQuestion(item.questionId, { mark: m })
-      else await markQuestion(item.questionId, m)
+      else if (!practice) await markQuestion(item.questionId, m)
       mark = m
       changing = false
       clearDraft()
@@ -131,6 +140,25 @@
     } finally {
       busy = null
     }
+  }
+
+  async function next() {
+    if (busy) return
+    if (practice && mark && !dropped) {
+      busy = 'next'
+      try {
+        await practiseQuestion(item.questionId, { mark })
+      } catch (e) {
+        const gone = e instanceof ApiError && e.code === 'not_found' // nothing left to save
+        if (!gone) {
+          if (!relogin(e)) toast.error(errorMessage(e))
+          return
+        }
+      } finally {
+        busy = null
+      }
+    }
+    onnext({ mark, dropped })
   }
 
   async function drop(on: boolean) {
@@ -167,6 +195,11 @@
 >
   {item.question}
 </h2>
+{#if practice && phase === 'ask'}
+  <p class="mt-2 text-sm text-muted-foreground" data-testid="practice">
+    {item.returns ? 'Practice. Your schedule only changes if you forget it.' : 'Practice. It doesn’t change your schedule.'}
+  </p>
+{/if}
 
 {#if phase === 'ask'}
   <form
@@ -229,11 +262,11 @@
       <div>
         <p class="font-serif text-2xl font-medium" data-testid="mark">{names[mark]}</p>
         {#if feedback}<p class="mt-1 leading-relaxed">{feedback}</p>{/if}
-        {#if byAI && hinted && !again && mark === 'partly'}
+        {#if byAI && hinted && !again && !practice && mark === 'partly'}
           <p class="mt-1 text-sm text-muted-foreground">With a hint, a right answer counts as Partly, so the idea comes back sooner.</p>
         {/if}
-        {#if mark === 'missed' && !again && !dropped}
-          <p class="mt-1 text-sm text-muted-foreground">You’ll get one more try at the end.</p>
+        {#if mark === 'missed' && !again && !dropped && (!practice || item.returns)}
+          <p class="mt-1 text-sm text-muted-foreground">{practice ? 'You’ll be asked again tomorrow.' : 'You’ll get one more try at the end.'}</p>
         {/if}
       </div>
     {:else}
@@ -259,7 +292,7 @@
     {#if phase !== 'self'}
       <div class="grid gap-3">
         <div class="flex flex-wrap items-center gap-2">
-          <Button class="h-11 px-6 text-base" disabled={!!busy} onclick={() => onnext({ mark, dropped })}>Next</Button>
+          <Button class="h-11 px-6 text-base" disabled={!!busy} onclick={next}>Next</Button>
           {#if mark && !again}
             <Button variant="ghost" class="h-11 px-3 text-muted-foreground" aria-expanded={changing} onclick={() => (changing = !changing)}>
               {byAI ? 'Marked wrong?' : 'Change mark'}

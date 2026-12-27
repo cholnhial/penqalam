@@ -25,7 +25,7 @@
   import { byline, deleteBook, details, getBook, type Book } from '$lib/books'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
   import { deleteHighlight, listHighlights, pagesLabel, updateHighlight, type Highlight } from '$lib/highlights'
-  import { getShelf, reviewLine, toggleBook, type Shelf } from '$lib/review'
+  import { getShelf, practiceLabel, reviewLine, toggleBook, type Shelf } from '$lib/review'
   import { highlightEdge, highlightName } from '$lib/highlightColor'
 
   let book = $state<Book | null>(null)
@@ -235,7 +235,7 @@
         </DropdownMenu.Item>
         {#if inReview !== null && (count || inReview)}
           <DropdownMenu.CheckboxItem bind:checked={() => inReview === true, (on) => toggleReview(on)} disabled={togglingReview} closeOnSelect>
-            <Brain class="size-4" /> Review this book
+            <Brain class="size-4" /> Keep in review
           </DropdownMenu.CheckboxItem>
         {/if}
         <DropdownMenu.Separator />
@@ -290,6 +290,9 @@
         <a href="/review/books" class="mt-1 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-primary underline-offset-4 hover:underline" data-testid="review-line">
           <Brain class="size-4 shrink-0" />{reviewLine(status, count, shelf?.preparing ?? false)}
         </a>
+      {/if}
+      {#if practiceLabel(status)}
+        <div class="mt-2"><Button href={`/review?book=${book.id}`} variant="outline" class="h-11 px-5 text-base">{practiceLabel(status)}</Button></div>
       {/if}
       {#if book.infoMissing}
         <p class="mt-3 text-sm text-muted-foreground">

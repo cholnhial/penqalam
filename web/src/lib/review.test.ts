@@ -7,6 +7,8 @@ import {
   hourName,
   libraryCard,
   loadDraft,
+  practiceLabel,
+  practiceRun,
   progress,
   reviewLine,
   sections,
@@ -73,6 +75,27 @@ describe('a session', () => {
     r = advance(r, { mark: 'missed', dropped: true })
     r = advance(r, { mark: null, dropped: false })
     expect(currentItem(r)).toBeNull()
+  })
+})
+
+describe('practising a book', () => {
+  it('asks a missed one once more only when it counted today', () => {
+    let r = practiceRun([{ ...item(1), counts: true }, { ...item(2), counts: false }])
+    expect([asked(r), progress(r)]).toEqual([1, '1 of 2'])
+    r = advance(r, { mark: 'missed', dropped: false })
+    r = advance(r, { mark: 'missed', dropped: false })
+    expect(currentItem(r)).toMatchObject({ item: { questionId: 1 }, again: true })
+    r = advance(r, { mark: 'got_it', dropped: false })
+    expect(currentItem(r)).toBeNull()
+  })
+
+  it('is offered for a book in review that has questions', () => {
+    const s: BookStatus = { bookId: 1, inReview: true, waiting: 3, ready: 4, ideas: 10, holding: 2, stopped: 1 }
+    expect(practiceLabel(s)).toBe('Practise 14 questions')
+    expect(practiceLabel({ ...s, ready: 1, ideas: 0 })).toBe('Practise 1 question')
+    expect(practiceLabel({ ...s, ready: 0, ideas: 0 })).toBe('')
+    expect(practiceLabel({ ...s, inReview: false })).toBe('')
+    expect(practiceLabel(undefined)).toBe('')
   })
 })
 
