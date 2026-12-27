@@ -18,6 +18,7 @@ const (
 type turns struct {
 	current int64   // the book being read, 0 = none
 	others  []int64 // the rest in review, the one longest without a new idea first
+	lent    bool    // the day's first new idea is the others', as the last few were the current book's; see lend
 }
 
 // turns finds the reader's current book: the one in review with the newest highlight. A Kindle
@@ -51,6 +52,33 @@ func (s store) turns(ctx context.Context, userID int64, now time.Time) (turns, e
 		t.others = slices.Delete(t.others, i, i+1)
 	}
 	return t, rows.Err()
+}
+
+// lend gives the others the day's first new idea when the last newCurrent before start were all the
+// current book's. On days with room for only one, they would otherwise never have any.
+func (s store) lend(ctx context.Context, userID int64, t *turns, start time.Time) error {
+	if t.current == 0 {
+		return nil
+	}
+	return s.db.QueryRowContext(ctx, `SELECT count(*) = ? AND min(book_id) = ? AND max(book_id) = ? FROM (
+		SELECT i.book_id FROM review_marks m JOIN review_ideas i ON i.id = m.idea_id
+		WHERE m.user_id = ? AND m.card_before = '' AND m.created_at < ? ORDER BY m.created_at DESC, m.id DESC LIMIT ?)`,
+		newCurrent, t.current, t.current, userID, start.Unix(), newCurrent).Scan(&t.lent)
+}
+
+// keeps says whether one of the day's places is kept for a new idea however many are due: one a
+// day, for the current book or, when it's lent, the others.
+func (t turns) keeps(unasked []*question, asked map[int64]int) bool {
+	if t.current == 0 {
+		return false
+	}
+	lent := t.lent && slices.ContainsFunc(unasked, func(q *question) bool { return q.bookID != t.current })
+	for book, n := range asked {
+		if n > 0 && (book == t.current || t.lent) {
+			return false
+		}
+	}
+	return lent || slices.ContainsFunc(unasked, func(q *question) bool { return q.bookID == t.current })
 }
 
 // inTurn orders the questions of the other books by turn: one from each book, then a second.
@@ -95,6 +123,9 @@ func (t turns) pick(unasked []*question, asked map[int64]int, n int) []*question
 	}
 	for len(out) < n {
 		took := false
+		if t.lent && len(out) == 0 && theirs > 0 && take(&others) {
+			theirs, took = theirs-1, true
+		}
 		if mine > 0 && len(out) < n && take(&current) {
 			mine, took = mine-1, true
 		}

@@ -237,7 +237,45 @@ func TestSixtyDays(t *testing.T) {
 	}
 	due := h.count(`SELECT count(*) FROM review_ideas WHERE due_at > 0 AND due_at < ?`, h.svc.now().Unix())
 	t.Logf("new ideas by book %v; %d due and waiting after 60 days; at most %d AI calls to prepare in a day, %d in all", fresh, due, most, h.ai.count("ideas"))
-	if fresh["Now"] < 60 || len(fresh) != 10 || most > dailyBatches {
-		t.Fatal("the current book should have a new idea every day, and every book some")
+	if fresh["Now"] < 45 || len(fresh) != 10 || most > dailyBatches {
+		t.Fatal("the current book should have about two in three")
+	}
+	for title, n := range fresh {
+		if title != "Now" && n < 2 {
+			t.Errorf("%s was heard from %d times in 60 days", title, n)
+		}
+	}
+}
+
+// With more due than a day holds, the place kept for a new idea is another book's every third time.
+func TestKeptPlaceTakesTurns(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	due := h.shelved(c, "Due", 8, 30, true)
+	h.review(c, due)
+	known := h.ideas()
+	h.review(c, due, h.shelved(c, "Now", 12, 0, false), h.shelved(c, "X", 8, 30, true), h.shelved(c, "Y", 8, 40, true))
+	h.look()
+	h.look()
+	var kept []string
+	for range 7 {
+		for i, id := range known {
+			h.seen(id, 30+i)
+		}
+		h.db.Exec(`UPDATE review_books SET added_at = added_at + 1 WHERE book_id = ?`, due) // its turn comes last
+		items := h.session(c, "").list("items")
+		got := titles(items)
+		if len(got) != 5 || !slices.Equal(got[:4], []string{"Due", "Due", "Due", "Due"}) {
+			t.Fatalf("after %v: %v", kept, got)
+		}
+		kept = append(kept, got[4])
+		h.mark(c, items[4], GotIt) // answered first: the rest of the day is what's due
+		if got := titles(h.session(c, "").list("items")); !slices.Equal(got, []string{"Due", "Due", "Due", "Due"}) {
+			t.Fatalf("a second place was kept the same day: %v", got)
+		}
+		h.later(24 * time.Hour)
+	}
+	if want := []string{"Now", "Now", "X", "Now", "Now", "Y", "Now"}; !slices.Equal(kept, want) {
+		t.Fatalf("kept for %v, want %v", kept, want)
 	}
 }

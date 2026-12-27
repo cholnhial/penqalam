@@ -119,7 +119,8 @@ After 100 repeat reviews the gaps also follow the reader's own memory (`tune.go`
 - **A day** is at most 5 questions, 3 of them new, in the reader's time zone. Missed ones are asked
   once more at the end.
 - **Which book** (`turns.go`): of the new ones, 2 are from the book being read (the newest highlights
-  in the last 14 days) and 1 from the others in turn. The book being read always keeps one place.
+  in the last 14 days) and 1 from the others in turn. One place a
+  day is kept for a new one however many are due: twice for the book being read, then once for another.
 - **What's sent:** nothing until the reader chooses books. Then those books' highlights, notes,
   titles and authors, and the answers they write, go through OpenRouter, on the community key while
   it has credit (30 review calls a reader a day), else on the reader's own key.

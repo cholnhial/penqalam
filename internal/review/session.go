@@ -80,7 +80,8 @@ func (s *Service) day(ctx context.Context, userID int64) (start, end time.Time, 
 }
 
 // today is what's left to ask today: ideas that are due, the most faded first, then new ones in
-// the space that's left, one of which is kept for the current book. However long the reader was away, it is never more than a day's worth.
+// the space that's left, one of which is always kept (see keeps). However long the reader was
+// away, it is never more than a day's worth.
 // more: another round, for a reader who has done today's.
 func (s *Service) today(ctx context.Context, userID int64, more bool) (*session, error) {
 	start, end, err := s.day(ctx, userID)
@@ -93,6 +94,9 @@ func (s *Service) today(ctx context.Context, userID int64, more bool) (*session,
 	}
 	turn, err := s.store.turns(ctx, userID, s.now())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.store.lend(ctx, userID, &turn, start); err != nil {
 		return nil, err
 	}
 	fresh := dailyNew // new ideas left today
@@ -127,7 +131,7 @@ func (s *Service) today(ctx context.Context, userID int64, more bool) (*session,
 	}
 	slices.SortStableFunc(due, func(a, b *question) int { return cmp.Compare(chance[a.id], chance[b.id]) })
 	keep := 0
-	if room > 0 && fresh > 0 && asked[turn.current] == 0 && slices.ContainsFunc(unasked, func(q *question) bool { return q.bookID == turn.current }) {
+	if room > 0 && fresh > 0 && turn.keeps(unasked, asked) {
 		keep = 1
 	}
 	due = mix(due[:min(len(due), room-keep)])
