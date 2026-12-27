@@ -114,6 +114,7 @@ A few questions a day about the highlights in the books a reader puts in review 
 `web/src/lib/review.ts`). The AI picks the ideas worth recalling and asks about them, the reader
 answers in their own words, and the AI marks the answer against the passage: got it, partly or
 missed. FSRS-6 decides when each idea comes back, at about a 90% chance it's still remembered.
+After 100 repeat reviews the gaps also follow the reader's own memory (`tune.go`).
 
 - **A day** is at most 5 questions, 3 of them new, in the reader's time zone. Missed ones are asked
   once more at the end.

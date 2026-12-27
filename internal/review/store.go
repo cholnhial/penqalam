@@ -308,8 +308,8 @@ func (s store) gotIt(ctx context.Context, ideaID int64) (n int, err error) {
 	return n, err
 }
 
-// moveCard schedules the idea from the card it had before the mark.
-func moveCard(ctx context.Context, tx *sql.Tx, ideaID int64, before string, m Mark, at time.Time) error {
+// moveCard schedules the idea from the card it had before the mark, at the reader's own pace.
+func moveCard(ctx context.Context, tx *sql.Tx, userID, ideaID int64, before string, m Mark, at time.Time) error {
 	card := fsrs.NewCard(at)
 	if before != "" {
 		if err := json.Unmarshal([]byte(before), &card); err != nil {
@@ -320,6 +320,11 @@ func moveCard(ctx context.Context, tx *sql.Tx, ideaID int64, before string, m Ma
 	if err != nil {
 		return err
 	}
+	past, err := repeatsOf(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	card = stretch(card, m, at, holdsFor(past))
 	_, err = tx.ExecContext(ctx, `UPDATE review_ideas SET card = ?, due_at = ? WHERE id = ?`, toJSON(card), card.Due.Unix(), ideaID)
 	return err
 }
@@ -363,7 +368,7 @@ func (s store) addMark(ctx context.Context, userID int64, q *question, m Mark, n
 		userID, q.ideaID, q.id, m, before, now.Unix()); err != nil {
 		return err
 	}
-	if err := moveCard(ctx, tx, q.ideaID, before, m, now); err != nil {
+	if err := moveCard(ctx, tx, userID, q.ideaID, before, m, now); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO review_questions (idea_id, kind, text, created_at) VALUES (?, ?, ?, ?)`,
@@ -385,10 +390,10 @@ func (s store) changeMark(ctx context.Context, q *question, m Mark) (bool, error
 		return false, err
 	}
 	defer tx.Rollback()
-	var id, last, at int64
+	var userID, id, last, at int64
 	var before string
-	err = tx.QueryRowContext(ctx, `SELECT id, card_before, created_at, (SELECT max(id) FROM review_marks WHERE idea_id = ?)
-		FROM review_marks WHERE question_id = ?`, q.ideaID, q.id).Scan(&id, &before, &at, &last)
+	err = tx.QueryRowContext(ctx, `SELECT user_id, id, card_before, created_at, (SELECT max(id) FROM review_marks WHERE idea_id = ?)
+		FROM review_marks WHERE question_id = ?`, q.ideaID, q.id).Scan(&userID, &id, &before, &at, &last)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -401,7 +406,7 @@ func (s store) changeMark(ctx context.Context, q *question, m Mark) (bool, error
 	if _, err := tx.ExecContext(ctx, `UPDATE review_marks SET mark = ? WHERE id = ?`, m, id); err != nil {
 		return true, err
 	}
-	if err := moveCard(ctx, tx, q.ideaID, before, m, time.Unix(at, 0)); err != nil {
+	if err := moveCard(ctx, tx, userID, q.ideaID, before, m, time.Unix(at, 0)); err != nil {
 		return true, err
 	}
 	return true, tx.Commit()
