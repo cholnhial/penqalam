@@ -256,3 +256,84 @@ func TestSendsHighlightsNearby(t *testing.T) {
 		t.Errorf("by location: %+v", g)
 	}
 }
+
+// madeOld makes every idea look made under the rules before these.
+func (h *harness) madeOld() {
+	h.t.Helper()
+	rows, err := h.db.Query(`SELECT id, text, note FROM highlights`)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	old := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var text, note string
+		rows.Scan(&id, &text, &note)
+		old[id] = oldHash(text, note)
+	}
+	rows.Close()
+	for id, hash := range old {
+		h.db.Exec(`UPDATE review_ideas SET source_hash = ? WHERE highlight_id = ?`, hash, id)
+	}
+}
+
+// Ideas made under older rules are made again: the ones being learned first, with their schedule.
+func TestRemakesOldQuestions(t *testing.T) {
+	h := newHarness(t)
+	c := h.signIn("a@example.com")
+	b := h.book(c, "Bees", passages(6, "bees")...)
+	h.review(c, b)
+	ids := h.ideas()
+	h.seen(ids[0], 30)
+	h.seen(ids[1], 30)
+	h.db.Exec(`UPDATE review_ideas SET status = 'dropped' WHERE id = ?`, ids[2])
+	h.db.Exec(`UPDATE review_ideas SET status = 'skipped' WHERE id = ?`, ids[3])
+	card, due := h.card(ids[0])
+	h.madeOld()
+	h.ai.set(func(f *fakeAI) {
+		f.asked = nil
+		f.reply = func(q decode.Question) string {
+			items := []map[string]any{}
+			for _, p := range passagesOf(t, q) {
+				if p.Learning {
+					t.Errorf("%q must not have to be kept", p.Text)
+				}
+				items = append(items, map[string]any{"n": p.N, "keep": !strings.HasPrefix(p.Text, "Idea 1"), "idea": "I", "points": []string{"p"}, "words_to_hide": []string{}, "question": "New?"})
+			}
+			return toJSON(map[string]any{"items": items})
+		}
+	})
+	h.look()
+	if n := h.ai.count("ideas"); n != 1 {
+		t.Fatalf("%d calls", n)
+	}
+	if got := passagesOf(t, h.ai.asked[0]); len(got) != 5 || !strings.HasPrefix(got[0].Text, "Idea 1") || !strings.HasPrefix(got[1].Text, "Idea 0") || !strings.HasPrefix(got[4].Text, "Idea 3") {
+		t.Fatalf("learned first, skipped last, the stopped one never: %+v", got)
+	}
+	if again, at := h.card(ids[0]); again.Stability != card.Stability || !at.Equal(due) {
+		t.Error("the schedule changed")
+	}
+	for id, want := range map[int64]string{ids[0]: "active", ids[1]: "skipped", ids[2]: "dropped", ids[3]: "active"} {
+		if h.count(`SELECT count(*) FROM review_ideas WHERE id = ? AND status = ?`, id, want) != 1 {
+			t.Errorf("idea %d isn't %s", id, want)
+		}
+	}
+	for _, it := range h.session(c, "").list("items") {
+		if it["question"] != "New?" {
+			t.Errorf("still asks %v", it["question"])
+		}
+	}
+	h.look()
+	if n := h.ai.count("ideas"); n != 1 {
+		t.Fatalf("made again and again: %d calls", n)
+	}
+}
+
+// What the reader edited comes before anything only made under older rules.
+func TestEditsBeforeOldQuestions(t *testing.T) {
+	old := passage{highlightID: 1, bookID: 1, text: "a", ideaID: 1, status: "active", hash: oldHash("a", ""), asked: true}
+	edit := passage{highlightID: 2, bookID: 2, text: "b", ideaID: 2, status: "active", hash: sourceHash("before", "")}
+	if got := batch([]passage{old, edit}, turns{others: []int64{1, 2}}, batchSize, false); len(got) != 1 || got[0].highlightID != 2 {
+		t.Fatalf("%+v", got)
+	}
+}

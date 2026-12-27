@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,10 +31,36 @@ const (
 	failurePause = 10 * time.Minute
 )
 
-// sourceHash tells whether an idea's highlight or note changed since it was made.
-func sourceHash(text, note string) string {
-	h := sha256.Sum256([]byte(text + "\x00" + note))
+// rules is raised when questions are written so much better that those already made should be made
+// again. 2: with the highlights nearby, and only fair questions.
+const rules = "\x002"
+
+// sourceHash tells whether an idea's highlight or note, or the rules, changed since it was made.
+func sourceHash(text, note string) string { return hash(text + "\x00" + note + rules) }
+
+// oldHash is sourceHash as it was under the first rules.
+func oldHash(text, note string) string { return hash(text + "\x00" + note) }
+
+func hash(s string) string {
+	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])
+}
+
+// outdated: made under older rules, of a highlight that hasn't changed.
+func (p passage) outdated() bool { return p.ideaID != 0 && p.hash == oldHash(p.text, p.note) }
+
+// remakeOrder is which edited or outdated ideas are made again first.
+func (p passage) remakeOrder() int {
+	switch {
+	case !p.outdated():
+		return 0
+	case p.asked:
+		return 1 // it will be asked again
+	case p.status == "active":
+		return 2
+	default:
+		return 3 // skipped: it may hold a question after all
+	}
 }
 
 func (p passage) edited() bool {
@@ -257,7 +284,8 @@ func object(properties map[string]any, required ...string) map[string]any {
 	return map[string]any{"type": "object", "additionalProperties": false, "required": required, "properties": properties}
 }
 
-// batch is the next passages to prepare, of one book: those edited since their idea was made;
+// batch is the next passages to prepare, of one book: those edited since their idea was made, or
+// made under older rules;
 // else, when books were just added (fresh), new ones of a book with no ideas yet; else new ones of
 // the book whose turn it is, if one needs any. Newest first, up to limit of them, or half that of
 // a book that isn't being read.
@@ -283,6 +311,7 @@ func batch(list []passage, turn turns, limit int, fresh bool) []passage {
 		}
 	}
 	if len(edited) > 0 {
+		slices.SortStableFunc(edited, func(a, b passage) int { return cmp.Compare(a.remakeOrder(), b.remakeOrder()) })
 		from, book = edited, edited[0].bookID
 	} else if book != turn.current {
 		limit = max(limit/2, 1)
@@ -353,7 +382,7 @@ func (s *Service) prepare(ctx context.Context, userID int64, todo []passage, aro
 				return err
 			}
 		}
-		ask.Passages = append(ask.Passages, askPassage{nearby: near, N: i + 1, Text: cut(p.text, passageText), Note: cut(p.note, passageText), Learning: p.asked})
+		ask.Passages = append(ask.Passages, askPassage{nearby: near, N: i + 1, Text: cut(p.text, passageText), Note: cut(p.note, passageText), Learning: p.asked && !p.outdated()})
 	}
 	items, err := s.ideas(ctx, userID, ask)
 	if err != nil {

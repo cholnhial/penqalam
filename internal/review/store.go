@@ -164,8 +164,9 @@ func (s store) savePrepared(ctx context.Context, userID int64, list []prepared, 
 	}
 	defer tx.Rollback()
 	for _, p := range list {
-		// An idea being learned outlives an edit the AI makes nothing of, with the question it has.
-		if p.status == "skipped" && p.from.asked {
+		// An idea being learned outlives an edit the AI makes nothing of, with the question it has. Not
+		// so one from older rules: its question may be the kind these are there to stop.
+		if p.status == "skipped" && p.from.asked && !p.from.outdated() {
 			if _, err := tx.ExecContext(ctx, `UPDATE review_ideas SET source_hash = ? WHERE id = ? AND user_id = ?`,
 				sourceHash(p.from.text, p.from.note), p.from.ideaID, userID); err != nil {
 				return err
