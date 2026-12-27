@@ -14,6 +14,7 @@
     loadDraft,
     markQuestion,
     practiseQuestion,
+    rejectQuestion,
     retryQuestion,
     saveDraft,
     setDropped,
@@ -43,13 +44,13 @@
   const marks = Object.keys(names) as Mark[]
 
   // ask: writing. self: the AI can't mark, so the reader does, beside the passage. done: marked.
-  // gone: the highlight was deleted, or its book left review.
-  let phase = $state<'ask' | 'self' | 'done' | 'gone'>('ask')
+  // gone: the highlight was deleted, or its book left review. rejected: a bad question.
+  let phase = $state<'ask' | 'self' | 'done' | 'gone' | 'rejected'>('ask')
   // svelte-ignore state_referenced_locally (keyed: one component per question)
   const draft = loadDraft(item.questionId)
   let text = $state(draft.text)
   let hinted = $state(draft.hinted)
-  let busy = $state<'check' | 'mark' | 'drop' | 'next' | null>(null)
+  let busy = $state<'check' | 'mark' | 'drop' | 'reject' | 'next' | null>(null)
   let problem = $state('') // why it couldn't be marked
   let offerSelf = $state(false)
 
@@ -58,6 +59,7 @@
   let byAI = $state(false)
   let changing = $state(false)
   let dropped = $state(false)
+  let stopped = $state(false) // rejected once too often: the idea isn't asked about any more
 
   let field = $state<HTMLTextAreaElement | null>(null)
   let question = $state<HTMLElement | null>(null)
@@ -176,6 +178,21 @@
     onnext({ mark, dropped })
   }
 
+  async function reject() {
+    if (busy) return
+    busy = 'reject'
+    try {
+      ;({ stopped } = await rejectQuestion(questionId))
+      mark = null // it doesn't count, so there's nothing to save or try again
+      clearDraft()
+      show('rejected')
+    } catch (e) {
+      if (!relogin(e)) toast.error(errorMessage(e))
+    } finally {
+      busy = null
+    }
+  }
+
   async function drop(on: boolean) {
     if (busy) return
     busy = 'drop'
@@ -275,6 +292,10 @@
       </div>
     {:else if phase === 'gone'}
       <p>This highlight isn’t in your review any more.</p>
+    {:else if phase === 'rejected'}
+      <p data-testid="rejected">
+        Thanks. That answer doesn’t count, and {stopped ? 'you won’t be asked about this again.' : 'you’ll get a different question another day.'}
+      </p>
     {:else if mark}
       <div>
         <p class="font-serif text-2xl font-medium" data-testid="mark">{names[mark]}</p>
@@ -290,7 +311,7 @@
       <p>{problem}</p>
     {/if}
 
-    {#if phase !== 'gone'}
+    {#if phase !== 'gone' && phase !== 'rejected'}
       {#if text.trim()}
         <div>
           <p class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Your answer</p>
@@ -323,8 +344,11 @@
               {byAI ? 'Marked wrong?' : 'Change mark'}
             </Button>
           {/if}
+          {#if phase === 'done' && mark && !dropped}
+            <Button variant="ghost" class="h-11 px-3 text-muted-foreground" disabled={!!busy} onclick={reject}>Bad question</Button>
+          {/if}
         </div>
-        {#if changing}{@render choices()}{/if}
+        {#if changing && phase === 'done'}{@render choices()}{/if}
         {#if phase === 'done'}
           {#if dropped}
             <p class="text-sm text-muted-foreground" role="status">

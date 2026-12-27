@@ -32,13 +32,14 @@ type stoppedIdea struct {
 	PageNumber string `json:"pageNumber"`
 }
 
+// shelf leaves out ideas waiting for another question in place of one the reader called bad.
 func (s store) shelf(ctx context.Context, userID int64) ([]bookStatus, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT b.id, r.book_id IS NOT NULL,
 			count(h.id) - count(i.id),
-			COALESCE(sum(i.status = 'active' AND i.card = ''), 0),
-			COALESCE(sum(i.status = 'active' AND i.card <> ''), 0),
-			COALESCE(sum(i.status = 'active' AND i.card <> '' AND json_extract(NULLIF(i.card, ''), '$.ScheduledDays') >= ?), 0),
+			COALESCE(sum(i.status = 'active' AND i.source_hash <> '' AND i.card = ''), 0),
+			COALESCE(sum(i.status = 'active' AND i.source_hash <> '' AND i.card <> ''), 0),
+			COALESCE(sum(i.status = 'active' AND i.source_hash <> '' AND i.card <> '' AND json_extract(NULLIF(i.card, ''), '$.ScheduledDays') >= ?), 0),
 			COALESCE(sum(i.status = 'dropped'), 0)
 		FROM books b
 		LEFT JOIN review_books r ON r.book_id = b.id AND r.user_id = b.user_id

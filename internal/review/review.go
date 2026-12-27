@@ -78,6 +78,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/review/questions/{id}/answer", write(s.handleAnswer))
 	mux.HandleFunc("POST /api/review/questions/{id}/mark", write(s.handleMark))
 	mux.HandleFunc("POST /api/review/questions/{id}/retry", write(s.handleRetry))
+	mux.HandleFunc("POST /api/review/questions/{id}/reject", write(s.handleReject))
 	mux.HandleFunc("PATCH /api/review/ideas/{id}", write(s.handleIdea))
 }
 

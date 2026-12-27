@@ -124,7 +124,13 @@ After 100 repeat reviews the gaps also follow the reader's own memory (`tune.go`
   than 10 are due. A Kindle book's first import doesn't count as reading it; later syncs do.
 - **Practice** (`practice.go`): every question of one book, whenever the reader likes. Those due today
   count as usual. The rest leave the schedule alone, except that an idea forgotten comes back
-  tomorrow. The AI marks 15 practice answers a day; after that readers mark themselves.
+  tomorrow. Marking practice may take 15 AI calls a day (an answer takes one, a missed one two);
+  after that readers mark themselves.
+- **Fair questions** (`prepare.go`, `mark.go`): each highlight is sent with the two on either side,
+  and one with no question that has a single fair answer is skipped. An answer marked missed gets a
+  second look: if the question was too loose, it's partly. Raising `rules` has every question made again.
+- **Bad question** (`reject.go`): the answer doesn't count, and the idea waits for another question.
+  After three it isn't asked about any more.
 - **What's sent:** nothing until the reader chooses books. Then those books' highlights, notes,
   titles and authors, and the answers they write, go through OpenRouter, on the community key while
   it has credit (30 review calls a reader a day), else on the reader's own key.
@@ -134,7 +140,7 @@ After 100 repeat reviews the gaps also follow the reader's own memory (`tune.go`
 
 API (`/api/review…`, signed in): `GET` (today at a glance), `GET|PUT books`,
 `GET books/{id}/stopped|session`, `GET session` (`?more=1` for another round),
-`POST questions/{id}/answer|mark|retry|practice`, `PATCH ideas/{id}` (`{dropped}`), `GET|PUT settings`.
+`POST questions/{id}/answer|mark|retry|practice|reject`, `PATCH ideas/{id}` (`{dropped}`), `GET|PUT settings`.
 `POST unsubscribe?token=…` needs no sign-in.
 
 ## The book (landing page)

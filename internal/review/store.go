@@ -91,13 +91,15 @@ type passage struct {
 	ideaID              int64
 	status, hash        string
 	asked               bool
+	rejected            []string // questions the reader called bad
 }
 
 // passages lists the highlights of the reader's books in review, newest first.
 func (s store) passages(ctx context.Context, userID int64) ([]passage, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT h.id, h.book_id, h.text, h.note, b.title, b.authors,
-			COALESCE(i.id, 0), COALESCE(i.status, ''), COALESCE(i.source_hash, ''), COALESCE(i.card, '') <> ''
+			COALESCE(i.id, 0), COALESCE(i.status, ''), COALESCE(i.source_hash, ''), COALESCE(i.card, '') <> '',
+			(SELECT json_group_array(q.text) FROM review_questions q WHERE q.idea_id = i.id AND q.rejected = 1)
 		FROM review_books r
 		JOIN books b ON b.id = r.book_id
 		JOIN highlights h ON h.book_id = r.book_id
@@ -110,9 +112,11 @@ func (s store) passages(ctx context.Context, userID int64) ([]passage, error) {
 	var out []passage
 	for rows.Next() {
 		var p passage
-		if err := rows.Scan(&p.highlightID, &p.bookID, &p.text, &p.note, &p.title, &p.authors, &p.ideaID, &p.status, &p.hash, &p.asked); err != nil {
+		var rejected string
+		if err := rows.Scan(&p.highlightID, &p.bookID, &p.text, &p.note, &p.title, &p.authors, &p.ideaID, &p.status, &p.hash, &p.asked, &rejected); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal([]byte(rejected), &p.rejected)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -164,9 +168,9 @@ func (s store) savePrepared(ctx context.Context, userID int64, list []prepared, 
 	}
 	defer tx.Rollback()
 	for _, p := range list {
-		// An idea being learned outlives an edit the AI makes nothing of, with the question it has. Not
-		// so one from older rules: its question may be the kind these are there to stop.
-		if p.status == "skipped" && p.from.asked && !p.from.outdated() {
+		// An idea being learned outlives an edit the AI makes nothing of, with the question it has,
+		// unless that is one to be replaced.
+		if p.status == "skipped" && p.from.asked && !p.from.replacing() {
 			if _, err := tx.ExecContext(ctx, `UPDATE review_ideas SET source_hash = ? WHERE id = ? AND user_id = ?`,
 				sourceHash(p.from.text, p.from.note), p.from.ideaID, userID); err != nil {
 				return err
@@ -259,7 +263,7 @@ func scanQuestion(row interface{ Scan(...any) error }) (*question, error) {
 }
 
 func (s store) question(ctx context.Context, userID, id int64) (*question, error) {
-	return scanQuestion(s.db.QueryRowContext(ctx, selectQuestion+`WHERE q.id = ? AND i.user_id = ?`, id, userID))
+	return scanQuestion(s.db.QueryRowContext(ctx, selectQuestion+`WHERE q.id = ? AND i.user_id = ? AND q.rejected = 0`, id, userID))
 }
 
 // inReview returns errNotFound unless the question's book is still in review and its idea not
@@ -298,7 +302,7 @@ func (s store) open(ctx context.Context, userID int64, start, end time.Time) ([]
 	return s.questions(ctx, `
 		JOIN review_books r ON r.book_id = i.book_id AND r.user_id = i.user_id
 		WHERE i.user_id = ? AND i.status = 'active' AND i.due_at < ?
-			AND q.id = (SELECT max(id) FROM review_questions WHERE idea_id = i.id)
+			AND q.id = (SELECT max(id) FROM review_questions WHERE idea_id = i.id) AND q.rejected = 0
 			AND NOT EXISTS (SELECT 1 FROM review_marks m WHERE m.idea_id = i.id AND m.created_at >= ?)
 			AND NOT (i.card = '' AND i.practised_at >= ?)
 		ORDER BY h.created_at DESC, h.id DESC`, userID, end.Unix(), start.Unix(), start.Unix())

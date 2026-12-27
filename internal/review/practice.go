@@ -198,7 +198,7 @@ func (s store) ofBook(ctx context.Context, userID, bookID int64) ([]*question, e
 	}
 	return s.questions(ctx, `
 		WHERE i.user_id = ? AND i.book_id = ? AND i.status = 'active'
-			AND q.id = (SELECT max(id) FROM review_questions WHERE idea_id = i.id)
+			AND q.id = (SELECT max(id) FROM review_questions WHERE idea_id = i.id) AND q.rejected = 0
 		ORDER BY h.created_at DESC, h.id DESC`, userID, bookID)
 }
 

@@ -49,6 +49,10 @@ func hash(s string) string {
 // outdated: made under older rules, of a highlight that hasn't changed.
 func (p passage) outdated() bool { return p.ideaID != 0 && p.hash == oldHash(p.text, p.note) }
 
+// replacing: its question is to be replaced, as the reader called it bad or it's from older rules.
+// It isn't kept if there's no other to ask.
+func (p passage) replacing() bool { return p.ideaID != 0 && p.hash == "" || p.outdated() }
+
 // remakeOrder is which edited or outdated ideas are made again first.
 func (p passage) remakeOrder() int {
 	switch {
@@ -64,6 +68,9 @@ func (p passage) remakeOrder() int {
 }
 
 func (p passage) edited() bool {
+	if p.status == "skipped" && len(p.rejected) >= maxRejected {
+		return false
+	}
 	return p.ideaID != 0 && p.status != "dropped" && p.hash != sourceHash(p.text, p.note)
 }
 
@@ -232,6 +239,7 @@ type askPassage struct {
 	Text string `json:"text"`
 	Note string `json:"readers_note,omitempty"`
 	nearby
+	Rejected []string `json:"rejected_questions,omitempty"`
 	// Learning: the reader has been asked about it already, so it has to be kept.
 	Learning bool `json:"always_keep,omitempty"`
 }
@@ -258,6 +266,8 @@ For every passage, in order, give one item:
 - "points": one to three short points that a good answer to your question has. Only what the passage says.
 - "question": the final question, answerable in a sentence or two. If the draft had a rival, change it so the rival no longer fits, by saying more of the situation or asking about the reason or the result. If no change makes it fair, set "keep" to false. Name the book or author only if it helps.
 - "words_to_hide": one to three short phrases, copied exactly from the passage, that answer your question. They are blanked out to make a hint. Check it: someone reading the passage with those phrases blanked must still have to think of the answer. Hide it everywhere it is said, and leave enough showing to jog the memory.
+
+"rejected_questions" are ones the reader called bad: unclear, unfair or beside the point. Ask about something else in the passage, or from another side, never a rewording of them. If nothing else is fair to ask, "keep" is false.
 
 A passage with "always_keep" is one the reader is already learning and has corrected: keep it, and ask about it as it is now.
 
@@ -382,7 +392,7 @@ func (s *Service) prepare(ctx context.Context, userID int64, todo []passage, aro
 				return err
 			}
 		}
-		ask.Passages = append(ask.Passages, askPassage{nearby: near, N: i + 1, Text: cut(p.text, passageText), Note: cut(p.note, passageText), Learning: p.asked && !p.outdated()})
+		ask.Passages = append(ask.Passages, askPassage{nearby: near, N: i + 1, Text: cut(p.text, passageText), Note: cut(p.note, passageText), Rejected: p.rejected, Learning: p.asked && !p.replacing()})
 	}
 	items, err := s.ideas(ctx, userID, ask)
 	if err != nil {
@@ -401,7 +411,7 @@ func (s *Service) prepare(ctx context.Context, userID int64, todo []passage, aro
 		known++
 		p := &out[it.N-1]
 		idea, question := strings.TrimSpace(it.Idea), unseen(strings.TrimSpace(it.Question))
-		if !it.Keep || idea == "" || question == "" || p.status == "active" {
+		if !it.Keep || idea == "" || question == "" || slices.Contains(p.from.rejected, question) || p.status == "active" {
 			continue
 		}
 		kept++

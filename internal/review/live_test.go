@@ -243,3 +243,47 @@ func TestLiveUnmentioned(t *testing.T) {
 		}
 	})
 }
+
+// TestLiveRejected prints what is asked in place of questions the reader called bad. A person
+// reads whether each asks for something else.
+func TestLiveRejected(t *testing.T) {
+	live(t, func(t *testing.T, ai *liveAI) {
+		var list []struct {
+			Want, Text    string
+			Before, After []string
+		}
+		readData(t, "highlights.json", &list)
+		s := &Service{ai: ai}
+		ask := ideasAsk{Book: "A made-up book", Authors: []string{"A. Writer"}}
+		for _, h := range list {
+			if h.Want != "skip" {
+				ask.Passages = append(ask.Passages, askPassage{N: len(ask.Passages) + 1, Text: h.Text, nearby: nearby{Before: h.Before, After: h.After}})
+			}
+		}
+		for round := range 3 {
+			items, err := s.ideas(context.Background(), 1, ask)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept := 0
+			for _, it := range items {
+				if !it.Keep || it.N < 1 || it.N > len(ask.Passages) {
+					continue
+				}
+				kept++
+				p := &ask.Passages[it.N-1]
+				for _, r := range p.Rejected {
+					if strings.EqualFold(r, it.Question) {
+						t.Errorf("asked again: %s", r)
+					}
+				}
+				p.Rejected = append(p.Rejected, it.Question)
+			}
+			t.Logf("round %d: kept %d of %d", round+1, kept, len(ask.Passages))
+		}
+		for _, p := range ask.Passages {
+			t.Logf("%s\n   - %s", p.Text, strings.Join(p.Rejected, "\n   - "))
+		}
+		t.Logf("=== %s: $%.4f, slowest %.1f s", ai.model, ai.cost, ai.slowest.Seconds())
+	})
+}

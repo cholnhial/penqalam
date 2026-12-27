@@ -119,6 +119,11 @@ export const getBookSession = async (bookId: number) => (await api<{ items: Item
 /** An answer to mark, or the final mark: only a final 'missed' can change the schedule. */
 export const practiseQuestion = (id: number, body: { answer: string; hinted: boolean } | { mark: Mark }, leaving = false) =>
   api<Marked>('POST', `/review/questions/${id}/practice`, body, leaving)
+/**
+ * The question is a bad one: its answer doesn't count, and the idea waits for another question.
+ * `stopped`: it had too many bad ones, and isn't asked about any more.
+ */
+export const rejectQuestion = (id: number) => api<{ stopped: boolean }>('POST', `/review/questions/${id}/reject`)
 export const setDropped = (ideaId: number, dropped: boolean) => api('PATCH', `/review/ideas/${ideaId}`, { dropped })
 
 /**
