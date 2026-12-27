@@ -69,10 +69,10 @@ func stretch(card fsrs.Card, m Mark, at time.Time, by float64) fsrs.Card {
 	return card
 }
 
-// repeatsOf gives the reader's latest repeat reviews.
+// repeatsOf gives the reader's latest repeat reviews, but for those that came after practice.
 func repeatsOf(ctx context.Context, tx *sql.Tx, userID int64) ([]repeat, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT mark, card_before, created_at FROM review_marks
-		WHERE user_id = ? AND card_before <> '' ORDER BY created_at DESC, id DESC LIMIT ?`, userID, tuneLatest)
+		WHERE user_id = ? AND card_before <> '' AND practised = 0 ORDER BY created_at DESC, id DESC LIMIT ?`, userID, tuneLatest)
 	if err != nil {
 		return nil, err
 	}

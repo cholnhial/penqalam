@@ -193,6 +193,7 @@ type question struct {
 	text         string
 	card         string // the idea's, '' when never asked
 	dueAt        int64
+	practised    int64 // when the idea was last practised, 0 = never
 	idea         string
 	points, hide []string
 	passage      string
@@ -203,7 +204,7 @@ type question struct {
 }
 
 const selectQuestion = `
-	SELECT q.id, q.kind, q.text, i.id, i.card, i.due_at, i.idea, i.points, i.hide,
+	SELECT q.id, q.kind, q.text, i.id, i.card, i.due_at, i.practised_at, i.idea, i.points, i.hide,
 		h.text, h.note, h.page_number, b.id, b.title, b.authors
 	FROM review_questions q
 	JOIN review_ideas i ON i.id = q.idea_id
@@ -213,7 +214,7 @@ const selectQuestion = `
 func scanQuestion(row interface{ Scan(...any) error }) (*question, error) {
 	var q question
 	var points, hide, authors string
-	err := row.Scan(&q.id, &q.kind, &q.text, &q.ideaID, &q.card, &q.dueAt, &q.idea, &points, &hide,
+	err := row.Scan(&q.id, &q.kind, &q.text, &q.ideaID, &q.card, &q.dueAt, &q.practised, &q.idea, &points, &hide,
 		&q.passage, &q.note, &q.page, &q.bookID, &q.title, &authors)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errNotFound
@@ -262,14 +263,15 @@ func (s store) questions(ctx context.Context, query string, args ...any) ([]*que
 }
 
 // open lists the newest question of each idea that could be asked today: never asked, or due
-// before end, and not marked since start. Newest highlights first.
+// before end, and not marked since start, nor a new one practised since. Newest highlights first.
 func (s store) open(ctx context.Context, userID int64, start, end time.Time) ([]*question, error) {
 	return s.questions(ctx, `
 		JOIN review_books r ON r.book_id = i.book_id AND r.user_id = i.user_id
 		WHERE i.user_id = ? AND i.status = 'active' AND i.due_at < ?
 			AND q.id = (SELECT max(id) FROM review_questions WHERE idea_id = i.id)
 			AND NOT EXISTS (SELECT 1 FROM review_marks m WHERE m.idea_id = i.id AND m.created_at >= ?)
-		ORDER BY h.created_at DESC, h.id DESC`, userID, end.Unix(), start.Unix())
+			AND NOT (i.card = '' AND i.practised_at >= ?)
+		ORDER BY h.created_at DESC, h.id DESC`, userID, end.Unix(), start.Unix(), start.Unix())
 }
 
 // toRetry lists the questions missed since start and not tried again yet.
@@ -354,7 +356,8 @@ func (s store) addMark(ctx context.Context, userID int64, q *question, m Mark, n
 	}
 	defer tx.Rollback()
 	var before string
-	err = tx.QueryRowContext(ctx, `SELECT card FROM review_ideas WHERE id = ? AND user_id = ?`, q.ideaID, userID).Scan(&before)
+	var practisedAt int64
+	err = tx.QueryRowContext(ctx, `SELECT card, practised_at FROM review_ideas WHERE id = ? AND user_id = ?`, q.ideaID, userID).Scan(&before, &practisedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
 	}
@@ -364,8 +367,12 @@ func (s store) addMark(ctx context.Context, userID int64, q *question, m Mark, n
 	if err := unmarked(ctx, tx, q); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO review_marks (user_id, idea_id, question_id, mark, card_before, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		userID, q.ideaID, q.id, m, before, now.Unix()); err != nil {
+	practised, err := since(before, practisedAt)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO review_marks (user_id, idea_id, question_id, mark, card_before, practised, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		userID, q.ideaID, q.id, m, before, practised, now.Unix()); err != nil {
 		return err
 	}
 	if err := moveCard(ctx, tx, userID, q.ideaID, before, m, now); err != nil {
@@ -380,6 +387,16 @@ func (s store) addMark(ctx context.Context, userID int64, q *question, m Mark, n
 		return err
 	}
 	return tx.Commit()
+}
+
+// since says whether an idea asked about before was practised after its last review.
+func since(card string, practisedAt int64) (bool, error) {
+	if card == "" || practisedAt == 0 {
+		return false, nil
+	}
+	var c fsrs.Card
+	err := json.Unmarshal([]byte(card), &c)
+	return practisedAt > c.LastReview.Unix(), err
 }
 
 // changeMark corrects the idea's latest mark: its schedule is worked out again from before it.

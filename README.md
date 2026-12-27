@@ -122,6 +122,9 @@ After 100 repeat reviews the gaps also follow the reader's own memory (`tune.go`
   in the last 14 days) and 1 from the others in turn. One place a
   day is kept for a new one, twice for the book being read and then once for another, unless more
   than 10 are due. A Kindle book's first import doesn't count as reading it; later syncs do.
+- **Practice** (`practice.go`): every question of one book, whenever the reader likes. Those due today
+  count as usual. The rest leave the schedule alone, except that an idea forgotten comes back
+  tomorrow. The AI marks 15 practice answers a day; after that readers mark themselves.
 - **What's sent:** nothing until the reader chooses books. Then those books' highlights, notes,
   titles and authors, and the answers they write, go through OpenRouter, on the community key while
   it has credit (30 review calls a reader a day), else on the reader's own key.

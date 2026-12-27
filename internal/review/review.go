@@ -43,12 +43,14 @@ type Service struct {
 	next map[int64]bool      // of them, those who added a book meanwhile
 	fail map[int64]time.Time // when preparing last failed, so it isn't tried at every look
 	pace map[int64]pace      // how each reader's preparing is going
+
+	practice map[int64]practiceDay // practice answers the AI marked today
 }
 
 // New returns the service. Ideas are prepared in the background until ctx ends.
 func New(ctx context.Context, db *sql.DB, authSvc *auth.Service, ai Asker) *Service {
 	return &Service{store: store{db: db}, auth: authSvc, ai: ai, limits: httpx.NewLimiter(), now: time.Now,
-		base: ctx, busy: map[int64]bool{}, next: map[int64]bool{}, fail: map[int64]time.Time{}, pace: map[int64]pace{}}
+		base: ctx, busy: map[int64]bool{}, next: map[int64]bool{}, fail: map[int64]time.Time{}, pace: map[int64]pace{}, practice: map[int64]practiceDay{}}
 }
 
 func (s *Service) Routes(mux *http.ServeMux) {
@@ -66,6 +68,8 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/review/books", user(s.handleShelf))
 	mux.HandleFunc("PUT /api/review/books", write(s.handleBooks))
 	mux.HandleFunc("GET /api/review/books/{id}/stopped", user(s.handleStopped))
+	mux.HandleFunc("GET /api/review/books/{id}/session", user(s.handleBookSession))
+	mux.HandleFunc("POST /api/review/questions/{id}/practice", write(s.handlePractice))
 	mux.HandleFunc("GET /api/review/settings", user(s.handleGetSettings))
 	mux.HandleFunc("PUT /api/review/settings", write(s.handleSettings))
 	mux.HandleFunc("GET /api/review/unsubscribe", s.handleUnsubscribeLink)

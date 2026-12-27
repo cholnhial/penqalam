@@ -80,7 +80,8 @@ func (s *Service) day(ctx context.Context, userID int64, now time.Time) (start, 
 	return start, end, err
 }
 
-// today is what's left to ask today: ideas that are due, the most faded first, then new ones in
+// today is what's left to ask today: ideas that are due, those forgotten in practice and then
+// the most faded first, then new ones in
 // the space that's left, one of which is kept (see keeps) unless the reader is far behind. However long the reader was
 // away, it is never more than a day's worth.
 // more: another round, for a reader who has done today's. now can be later than it is, to see what
@@ -129,6 +130,9 @@ func (s *Service) today(ctx context.Context, userID int64, more bool, now time.T
 			return nil, err
 		}
 		chance[q.id] = fade(card, now)
+		if q.dueAt < card.Due.Unix() { // forgotten in practice, and brought forward
+			chance[q.id] = 0
+		}
 		due = append(due, q)
 	}
 	slices.SortStableFunc(due, func(a, b *question) int { return cmp.Compare(chance[a.id], chance[b.id]) })
