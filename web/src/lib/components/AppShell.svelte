@@ -1,7 +1,8 @@
 <script lang="ts">
   // Navigation from ui.md: on phones a bottom bar (Library, Capture in the middle, Search) with
   // Settings behind the gear in the Library header; on desktop a slim icon rail (Library,
-  // Review, Search, Settings) beside a centred reading column.
+  // Review, Search, Settings) beside a centred reading column. With a book open in Capture, the
+  // big button takes the photo instead, and says which: a new one, the next page or a retake.
   import type { Snippet } from 'svelte'
   import { page } from '$app/state'
   import LibraryBig from '@lucide/svelte/icons/library-big'
@@ -10,6 +11,7 @@
   import Search from '@lucide/svelte/icons/search'
   import Settings from '@lucide/svelte/icons/settings'
   import Logo from './Logo.svelte'
+  import { shutter } from '$lib/capture/shutter.svelte'
 
   let { children }: { children: Snippet } = $props()
 
@@ -69,14 +71,28 @@
   >
     <LibraryBig class="size-5" />Library
   </a>
-  <a
-    href="/capture"
-    aria-label="Capture"
-    aria-current={current('/capture') ? 'page' : undefined}
-    class="-mt-7 grid size-15 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg ring-4 ring-background"
-  >
-    <Camera class="size-6" />
-  </a>
+  {#if shutter.action}
+    <button
+      type="button"
+      onclick={() => shutter.action?.take()}
+      class="-mt-12 grid justify-items-center gap-1 text-xs font-semibold text-primary"
+      data-testid="shutter"
+    >
+      <span class="grid size-15 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg ring-4 ring-background">
+        <Camera class="size-6" />
+      </span>
+      {shutter.action.label}
+    </button>
+  {:else}
+    <a
+      href="/capture"
+      aria-label="Capture"
+      aria-current={current('/capture') ? 'page' : undefined}
+      class="-mt-7 grid size-15 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg ring-4 ring-background"
+    >
+      <Camera class="size-6" />
+    </a>
+  {/if}
   <a
     href="/search"
     aria-current={current('/search') ? 'page' : undefined}

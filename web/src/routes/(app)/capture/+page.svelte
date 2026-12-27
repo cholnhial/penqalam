@@ -41,6 +41,7 @@
   import { decodePage, type DecodeInput } from '$lib/capture/decoders'
   import { bodyEnd, bodyStart, joinPages, makePassage, pageRange, startsParagraph } from '$lib/capture/text'
   import { current, loadCurrent, persist, persistNow, type Carry, type OpenPage, type OpenPassage } from '$lib/capture/current.svelte'
+  import { shutter } from '$lib/capture/shutter.svelte'
   import { cn } from '$lib/utils'
 
   // --- the book ---
@@ -136,6 +137,33 @@
   let cameraInput = $state<HTMLInputElement | null>(null)
   let galleryInput = $state<HTMLInputElement | null>(null)
   let run = 0
+
+  /** What the next photo will be. */
+  const photoLabel = $derived(
+    open?.carry ? 'Retake page' : open?.continues ? 'Next page' : open || working || errorMessage ? 'New photo' : 'Take photo',
+  )
+
+  // The bottom bar's big button takes the photo while a book is open here.
+  $effect(() => {
+    if (!bookId) return
+    shutter.action = { label: photoLabel, take: takePhoto }
+    return () => (shutter.action = null)
+  })
+
+  /** Opens the camera. A new photo replaces the page, and a highlight that couldn't be saved would
+   * go with it: retry those first, and let the reader decide. One that continues is carried along. */
+  function takePhoto() {
+    const page = open
+    const unsaved = page?.passages.filter((p) => p.state === 'error' && p.id !== page.continues) ?? []
+    if (!page || !unsaved.length) return void cameraInput?.click()
+    for (const p of unsaved) save(page, p)
+    toast.warning(unsaved.length === 1 ? "1 highlight isn't saved yet. Trying again." : `${unsaved.length} highlights aren't saved yet. Trying again.`, {
+      id: 'unsaved',
+      description: 'A new photo replaces this page.',
+      duration: 8000,
+      action: { label: 'Take photo anyway', onClick: () => cameraInput?.click() },
+    })
+  }
 
   const tickFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
   const jpeg = (c: HTMLCanvasElement) =>
@@ -601,8 +629,8 @@
 <header class="flex items-center justify-between gap-4">
   <h1 class="font-serif text-3xl font-semibold md:text-4xl">Capture</h1>
   {#if bookId && (open || working || errorMessage)}
-    <Button variant="ghost" class="h-11 gap-2" onclick={() => cameraInput?.click()}>
-      <Camera class="size-4" /> {open?.carry ? 'Retake page' : open?.continues ? 'Next page' : 'New photo'}
+    <Button variant="ghost" class="h-11 gap-2" onclick={takePhoto}>
+      <Camera class="size-4" /> {photoLabel}
     </Button>
   {/if}
 </header>
@@ -802,7 +830,7 @@
               </Button>
             </div>
             <div class="mt-1 flex flex-wrap gap-2">
-              <Button class="h-10" onclick={() => cameraInput?.click()}><Camera class="size-4" /> Take a photo</Button>
+              <Button class="h-10" onclick={takePhoto}><Camera class="size-4" /> Take a photo</Button>
               <Button variant="outline" class="h-10" onclick={() => galleryInput?.click()}><ImageIcon class="size-4" /> Choose a photo</Button>
             </div>
           </div>
