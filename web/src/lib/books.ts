@@ -34,11 +34,13 @@ export type Book = {
   highlightCount: number
   createdAt: number
   lastOpenedAt: number
+  current: boolean
 }
 
 export type ManualBook = { title: string; author?: string; isbn?: string }
 
 export const listBooks = () => api<{ books: Book[]; continue: Book | null }>('GET', '/books')
+export const makeCurrent = (id: number) => api<void>('PUT', `/books/${id}/current`)
 export const getBook = (id: number) => api<{ book: Book }>('GET', `/books/${id}`).then((r) => r.book)
 export const refreshBook = (id: number) =>
   api<{ book: Book }>('POST', `/books/${id}/refresh`).then((r) => r.book)

@@ -7,8 +7,8 @@
   // the next photo, and Finish saves the whole as one highlight, "pages 135–136".
   // With the switch on, the AI reader also lifts what the reader marked with a highlighter: each
   // mark is saved straight away in its colour, and one that runs over the page is joined.
-  import { onMount, tick } from 'svelte'
-  import { goto } from '$app/navigation'
+  import { onDestroy, onMount, tick } from 'svelte'
+  import { afterNavigate, goto, replaceState } from '$app/navigation'
   import { page as route } from '$app/state'
   import { toast } from 'svelte-sonner'
   import Camera from '@lucide/svelte/icons/camera'
@@ -31,7 +31,10 @@
   import BookCover from '$lib/components/BookCover.svelte'
   import PageText from '$lib/components/PageText.svelte'
   import PageSearch from '$lib/components/PageSearch.svelte'
-  import { byline, getBook, listBooks, type Book } from '$lib/books'
+  import * as Sheet from '$lib/components/ui/sheet'
+  import { errorMessage as apiError } from '$lib/api'
+  import { destination, unfinished } from '$lib/capture/destination'
+  import { byline, makeCurrent, listBooks, type Book } from '$lib/books'
   import { getDecoding, modelName, readsWithAI, type Decoding } from '$lib/decoding'
   import { addHighlight, deleteHighlight, listHighlights, pagesLabel, updateHighlight } from '$lib/highlights'
   import { highlightEdge, highlightName } from '$lib/highlightColor'
@@ -45,35 +48,95 @@
   import { cn } from '$lib/utils'
 
   // --- the book ---
-  const bookId = $derived(Number(route.url.searchParams.get('book')) || 0)
-  const picking = $derived(route.url.searchParams.has('pick'))
   let book = $state<Book | null>(null)
-  $effect(() => {
-    const id = bookId
-    if (!id) return void (book = null)
-    getBook(id).then(
-      (b) => id === bookId && (book = b),
-      () => id === bookId && (book = null),
-    )
-  })
-
-  // Capture from the bottom bar: back to the open page if there is one, else choose a book.
+  const bookId = $derived(book?.id ?? 0)
+  let pinned = $state<Book | null>(null)
+  let prompt = $state<Book | null>(null)
+  let pinning = $state(false)
   let books = $state<Book[] | null>(null)
   let filter = $state('')
   let booksError = $state('')
-  onMount(async () => {
-    await loadCurrent()
-    if (!bookId && !picking && current.page) {
-      goto(`/capture?book=${current.page.bookId}`, { replaceState: true })
+  let visit = 0
+
+  // Resolve each entry afresh. The one-off choice lives only in this visit, never in the URL.
+  afterNavigate(() => loadBooks())
+  onDestroy(() => {
+    visit++
+    run++
+  })
+
+  async function loadBooks() {
+    const mine = ++visit
+    resetCapture()
+    booksError = filter = ''
+    book = prompt = pinned = books = null
+    try {
+      const [library] = await Promise.all([listBooks(), loadCurrent()])
+      if (mine !== visit) return
+      books = library.books
+      pinned = library.continue
+      const choice = destination(books, pinned, route.url.searchParams)
+      if (choice.book) select(choice.book)
+      else if (choice.prompt) prompt = choice.prompt
+      else if (route.url.searchParams.has('book')) booksError = "This book isn't in your library."
+    } catch (e) {
+      if (mine === visit) booksError = apiError(e)
     }
-  })
-  $effect(() => {
-    if (bookId || books) return
-    listBooks().then(
-      (r) => (books = r.books),
-      () => (booksError = "Couldn't load your books. Check your connection."),
-    )
-  })
+  }
+
+  function choose(target: Book) {
+    if (target.id === pinned?.id) select(target)
+    else prompt = target
+  }
+
+  function resetCapture() {
+    run++ // a decode started for the previous book must never write to the next one
+    replacement = null
+    working = false
+    errorMessage = ''
+    view = 'text'
+  }
+
+  function select(target: Book) {
+    resetCapture()
+    book = target
+    prompt = null
+    if (route.url.search) replaceState('/capture', {})
+    window.scrollTo(0, 0)
+  }
+
+  function cancelChoice() {
+    if (pinning) return
+    replacement = null
+    if (!prompt) return
+    const target = prompt
+    prompt = null
+    if (route.url.searchParams.has('book')) goto(`/books/${target.id}`, { replaceState: true })
+  }
+
+  async function pin() {
+    if (pinning || !prompt) return
+    const target = prompt
+    const mine = visit
+    pinning = true
+    try {
+      await makeCurrent(target.id)
+      if (mine !== visit) return
+      pinned = target
+      select(target)
+      toast.success(`Now reading “${target.title}”.`)
+    } catch (e) {
+      toast.error(apiError(e))
+    } finally {
+      pinning = false
+    }
+  }
+
+  const unfinishedBook = $derived(unfinished(current.page, bookId)
+    ? books?.find((b) => b.id === current.page?.bookId)
+    : undefined)
+  let replacement = $state<File | null>(null)
+
   const shown = $derived.by(() => {
     const q = filter.trim().toLowerCase()
     const all = books ?? []
@@ -173,6 +236,15 @@
     const file = input?.files?.[0]
     if (input) input.value = ''
     if (!file || !bookId) return
+    if (unfinishedBook) {
+      replacement = file
+      return
+    }
+    await readFile(file)
+  }
+
+  async function readFile(file: File) {
+    replacement = null
     const mine = begin()
     try {
       await tickFrame()
@@ -189,6 +261,7 @@
     if (!page) return
     const turned = ((page.stats.turned + 90) % 360) as Turn
     const upright = rotate(await decode(page.photo), 90)
+    if (page !== open) return
     if (page.doc.engine === 'openrouter' || page.doc.engine === 'openai') {
       page.photo = await jpeg(upright)
       page.stats.turned = turned
@@ -229,6 +302,7 @@
     if (!p) return
     await lifts // it may still be waiting its turn
     await settle(p)
+    if (page !== open) return
     return {
       id: p.id,
       serverId: p.serverId,
@@ -256,6 +330,7 @@
     if (mine !== run) return
     const before = open
     const carry = await carryOver(again)
+    if (mine !== run) return
     const words = docTokens(out.doc).flat()
     let found = lifted(out.doc, words)
     const saved = found.length ? await listHighlights(bookId).catch(() => []) : []
@@ -629,18 +704,52 @@
 <header class="flex items-center justify-between gap-4">
   <h1 class="font-serif text-3xl font-semibold md:text-4xl">Capture</h1>
   {#if bookId && (open || working || errorMessage)}
-    <Button variant="ghost" class="h-11 gap-2" onclick={takePhoto}>
+    <Button variant="ghost" class="hidden h-11 gap-2 md:inline-flex" onclick={takePhoto}>
       <Camera class="size-4" /> {photoLabel}
     </Button>
   {/if}
 </header>
 
-{#if !bookId}
+<Sheet.Root open={!!prompt || !!replacement} onOpenChange={(open) => { if (!open) cancelChoice() }}>
+  <Sheet.Content side="bottom" showCloseButton={false} class="mx-auto max-h-[90dvh] max-w-lg gap-2 overflow-y-auto rounded-t-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+    {#if prompt}
+      <Sheet.Title class="font-serif text-2xl font-semibold text-balance wrap-anywhere">
+        {pinned ? `Capture in “${prompt.title}”?` : `Make “${prompt.title}” your current read?`}
+      </Sheet.Title>
+      <Sheet.Description class="mb-3 text-base wrap-anywhere">
+        {pinned ? `With Capture once, your next session opens “${pinned.title}”.` : 'Capture will open this book by default. You can change it later.'}
+      </Sheet.Description>
+      {#if pinned}
+        <Button class="h-12 text-base" disabled={pinning} onclick={() => prompt && select(prompt)}>Capture once</Button>
+      {/if}
+      <Button class="h-12 text-base" variant={pinned ? 'outline' : 'default'} disabled={pinning} onclick={pin}>
+        {pinning ? 'Saving…' : 'Make current read'}
+      </Button>
+      <Button class="h-11 text-base" variant="ghost" disabled={pinning} onclick={cancelChoice}>Cancel</Button>
+    {:else if replacement}
+      <Sheet.Title class="font-serif text-2xl font-semibold">Replace unfinished page?</Sheet.Title>
+      <Sheet.Description class="mb-3 text-base wrap-anywhere">
+        A new photo will replace the page from “{unfinishedBook?.title}” and discard any unsaved work.
+      </Sheet.Description>
+      <Button class="h-12 text-base" onclick={() => replacement = null}>Keep page</Button>
+      <Button variant="destructive" class="h-11 text-base" onclick={() => replacement && readFile(replacement)}>Replace page</Button>
+    {/if}
+  </Sheet.Content>
+</Sheet.Root>
+
+{#if !book}
   <!-- Which book? -->
   <section class="mt-6" aria-labelledby="pick-title" data-testid="book-picker">
-    <h2 id="pick-title" class="font-serif text-2xl font-medium">Which book is this page from?</h2>
+    <h2 id="pick-title" class="font-serif text-2xl font-medium" class:sr-only={!books}>
+      {books && !pinned && books.length ? 'Choose your current read' : 'Which book is this page from?'}
+    </h2>
     {#if booksError}
       <p class="mt-4 text-destructive" role="alert">{booksError}</p>
+      {#if books}
+        <Button href="/capture?pick" class="mt-3 h-11">Choose a book</Button>
+      {:else}
+        <Button class="mt-3 h-11" onclick={loadBooks}>Try again</Button>
+      {/if}
     {:else if !books}
       <div class="mt-4 grid gap-2">
         {#each [0, 1, 2] as i (i)}<div class="h-16 animate-pulse rounded-lg border bg-card"></div>{/each}
@@ -652,16 +761,21 @@
       {#if books.length > 5}
         <Input class="mt-4 h-11 text-base" placeholder="Filter your books" aria-label="Filter your books" bind:value={filter} />
       {/if}
-      <ul class="mt-3 grid gap-2">
+      <ul class="mt-3 grid grid-cols-1 gap-2">
         {#each shown as b (b.id)}
           <li>
-            <a href="/capture?book={b.id}" class="flex items-center gap-3 rounded-lg border bg-card p-2 pr-4 hover:bg-muted" data-testid="pick-book">
+            <button type="button" onclick={() => choose(b)} class="flex w-full items-center gap-3 rounded-lg border bg-card p-2 pr-4 text-left hover:bg-muted" data-testid="pick-book">
               <BookCover book={b} size="S" class="w-9 shrink-0" />
               <span class="min-w-0">
+                {#if b.id === pinned?.id}
+                  <span class="block text-xs font-medium text-muted-foreground">Currently reading</span>
+                {:else if !pinned && b.id === books[0]?.id && b.lastOpenedAt}
+                  <span class="block text-xs font-medium text-muted-foreground">Last opened</span>
+                {/if}
                 <span class="block truncate font-serif text-base font-medium">{b.title}</span>
                 {#if b.authors.length}<span class="block truncate text-sm text-muted-foreground">{byline(b.authors)}</span>{/if}
               </span>
-            </a>
+            </button>
           </li>
         {/each}
       </ul>
@@ -672,14 +786,22 @@
 {:else}
   <div class="mt-3 flex items-center gap-3 rounded-lg border bg-card p-2" data-testid="capture-book">
     <a href="/books/{bookId}" class="flex min-w-0 flex-1 items-center gap-3">
-      {#if book}<BookCover {book} size="S" class="w-9 shrink-0" />{:else}<span class="aspect-[2/3] w-9 shrink-0 rounded-[3px] bg-muted"></span>{/if}
+      <BookCover {book} size="S" class="w-9 shrink-0" />
       <span class="min-w-0">
-        <span class="block truncate font-serif text-base font-medium">{book?.title ?? ''}</span>
-        {#if book?.authors.length}<span class="block truncate text-sm text-muted-foreground">{byline(book.authors)}</span>{/if}
+        {#if bookId !== pinned?.id}<span class="block text-xs font-medium text-primary">Temporary capture</span>{/if}
+        <span class="block truncate font-serif text-base font-medium">{book.title}</span>
+        {#if book.authors.length}<span class="block truncate text-sm text-muted-foreground">{byline(book.authors)}</span>{/if}
       </span>
     </a>
-    <Button href="/capture?pick" variant="ghost" class="h-10 shrink-0 px-3 text-sm">Change</Button>
+    <Button href="/capture?pick" variant="ghost" class="h-11 shrink-0 px-3 text-sm">Change</Button>
   </div>
+
+  {#if unfinishedBook && !working}
+    <button type="button" class="min-h-11 py-2 text-left text-sm font-medium text-primary underline underline-offset-4 wrap-anywhere"
+      onclick={() => unfinishedBook && choose(unfinishedBook)}>
+      Resume unfinished page in “{unfinishedBook.title}”
+    </button>
+  {/if}
 
   {#if decoding && !usesModel}
     <p class="mt-3 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
@@ -709,19 +831,18 @@
     <div class="mt-6 rounded-lg border border-destructive/40 p-4" role="alert">
       <p>{errorMessage}</p>
       <div class="mt-3 flex gap-2">
-        <Button onclick={() => cameraInput?.click()}>Take a photo</Button>
-        <Button variant="outline" onclick={() => galleryInput?.click()}>Choose a photo</Button>
+        <Button variant="outline" class="h-11" onclick={() => galleryInput?.click()}>Choose a photo</Button>
       </div>
     </div>
   {:else if !open}
-    <div class="mx-auto flex max-w-sm flex-col items-center py-12 text-center">
+    <div class="mx-auto flex max-w-sm flex-col items-center py-6 text-center sm:py-12">
       <div class="grid size-16 place-items-center rounded-2xl bg-muted text-muted-foreground"><Camera class="size-7" /></div>
       <h2 class="mt-6 font-serif text-2xl font-medium">Photograph a page</h2>
       <p class="mt-2 text-muted-foreground">
-        Penqalam turns the page into text, then you highlight the passages you want. Each highlight is saved to the book with its page number.
+        Take a photo or choose one from your device. Highlights save to this book with the page number.
       </p>
       <div class="mt-6 grid w-full gap-2">
-        <Button class="h-11 text-base" onclick={() => cameraInput?.click()}><Camera class="size-4" /> Take a photo</Button>
+        <Button class="hidden h-11 text-base md:inline-flex" onclick={takePhoto}><Camera class="size-4" /> Take a photo</Button>
         <Button variant="outline" class="h-11 text-base" onclick={() => galleryInput?.click()}><ImageIcon class="size-4" /> Choose a photo</Button>
       </div>
     </div>
@@ -830,8 +951,8 @@
               </Button>
             </div>
             <div class="mt-1 flex flex-wrap gap-2">
-              <Button class="h-10" onclick={takePhoto}><Camera class="size-4" /> Take a photo</Button>
-              <Button variant="outline" class="h-10" onclick={() => galleryInput?.click()}><ImageIcon class="size-4" /> Choose a photo</Button>
+              <Button class="hidden h-11 md:inline-flex" onclick={takePhoto}><Camera class="size-4" /> Take a photo</Button>
+              <Button variant="outline" class="h-11" onclick={() => galleryInput?.click()}><ImageIcon class="size-4" /> Choose a photo</Button>
             </div>
           </div>
         {/if}

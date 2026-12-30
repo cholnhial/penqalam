@@ -29,6 +29,7 @@ type Book struct {
 	HighlightCount int      `json:"highlightCount"`
 	CreatedAt      int64    `json:"createdAt"`
 	LastOpenedAt   int64    `json:"lastOpenedAt"`
+	Current        bool     `json:"current"`
 }
 
 var errNotFound = errors.New("books: not found")
@@ -37,13 +38,14 @@ type store struct{ db *sql.DB }
 
 const bookColumns = `id, title, subtitle, authors, COALESCE(isbn, ''), publisher, published, page_count,
 	source, source_id, cover_key, cover_color, info_status = 'missing' AND cover_key NOT LIKE 'kd:%', created_at, COALESCE(last_opened_at, 0),
-	(SELECT COUNT(*) FROM highlights h WHERE h.book_id = books.id)`
+	(SELECT COUNT(*) FROM highlights h WHERE h.book_id = books.id),
+	EXISTS (SELECT 1 FROM users u WHERE u.id = books.user_id AND u.current_book_id = books.id)`
 
 func scanBook(row interface{ Scan(...any) error }) (*Book, error) {
 	var b Book
 	var authors string
 	if err := row.Scan(&b.ID, &b.Title, &b.Subtitle, &authors, &b.ISBN, &b.Publisher, &b.Published, &b.PageCount,
-		&b.Source, &b.SourceID, &b.CoverKey, &b.CoverColor, &b.InfoMissing, &b.CreatedAt, &b.LastOpenedAt, &b.HighlightCount); err != nil {
+		&b.Source, &b.SourceID, &b.CoverKey, &b.CoverColor, &b.InfoMissing, &b.CreatedAt, &b.LastOpenedAt, &b.HighlightCount, &b.Current); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errNotFound
 		}
@@ -134,6 +136,19 @@ func (s store) kindleCover(ctx context.Context, hash string) (image []byte, err 
 		err = errNotFound
 	}
 	return image, err
+}
+
+func (s store) makeCurrent(ctx context.Context, userID, id int64) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE users SET current_book_id = ?1
+		WHERE id = ?2 AND EXISTS (SELECT 1 FROM books WHERE id = ?1 AND user_id = ?2)`, id, userID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return errNotFound
+	}
+	return err
 }
 
 func (s store) markOpened(ctx context.Context, userID, id int64, now time.Time) error {

@@ -269,19 +269,32 @@ func TestAddListOpenDelete(t *testing.T) {
 		t.Fatalf("list = %v", r.body)
 	}
 
-	// Opening a book puts it first and makes it the Continue book.
+	// Opening a book puts it first without choosing a current read.
 	r = h.do("GET", "/api/books/"+idOf(first), nil, c)
 	expect(t, r, 200, "")
 	if r.book()["lastOpenedAt"].(float64) == 0 {
 		t.Fatal("open should set lastOpenedAt")
 	}
 	r = h.do("GET", "/api/books", nil, c)
-	if idOf(r.body["books"].([]any)[0].(map[string]any)) != idOf(first) || idOf(r.body["continue"].(map[string]any)) != idOf(first) {
+	if idOf(r.body["books"].([]any)[0].(map[string]any)) != idOf(first) || r.body["continue"] != nil {
 		t.Fatalf("after open = %v", r.body)
 	}
 
-	// Another user can't see or delete it.
+	// Pinning is explicit and survives browsing another book and repeated requests.
+	for _, b := range []map[string]any{second, first, first} {
+		expect(t, h.do("PUT", "/api/books/"+idOf(b)+"/current", nil, c), 204, "")
+		if got := h.do("GET", "/api/books", nil, c).body["continue"]; idOf(got.(map[string]any)) != idOf(b) {
+			t.Fatalf("current = %v", got)
+		}
+	}
+	if h.do("GET", "/api/books/"+idOf(second), nil, c).book()["current"] != false ||
+		h.do("GET", "/api/books/"+idOf(first), nil, c).book()["current"] != true {
+		t.Fatal("browsing changed current read")
+	}
+
+	// Another user can't see, pin or delete it.
 	other := h.signIn("other@example.com")
+	expect(t, h.do("PUT", "/api/books/"+idOf(first)+"/current", nil, other), 404, "not_found")
 	expect(t, h.do("GET", "/api/books/"+idOf(first), nil, other), 404, "not_found")
 	expect(t, h.do("DELETE", "/api/books/"+idOf(first), nil, other), 404, "not_found")
 	if n := len(h.do("GET", "/api/books", nil, other).body["books"].([]any)); n != 0 {
@@ -294,6 +307,9 @@ func TestAddListOpenDelete(t *testing.T) {
 		t.Fatalf("delete = %d", r.code)
 	}
 	expect(t, h.do("GET", "/api/books/"+idOf(first), nil, c), 404, "not_found")
+	if h.do("GET", "/api/books", nil, c).body["continue"] != nil {
+		t.Fatal("deleting the current book should clear the selection")
+	}
 	expect(t, h.do("GET", "/api/books/abc", nil, c), 404, "not_found")
 }
 

@@ -113,7 +113,7 @@
     >
       <BookCover book={current} size="S" class="w-11 shrink-0" loading={refreshing.has(current.id)} />
       <span class="grid min-w-0 flex-1">
-        <span class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Continue</span>
+        <span class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Currently reading</span>
         <span class="truncate font-serif text-lg font-medium">{current.title}</span>
         {#if current.authors.length}<span class="truncate text-sm text-muted-foreground">{byline(current.authors)}</span>{/if}
       </span>

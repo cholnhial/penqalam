@@ -82,9 +82,14 @@ book info" alert; tapping it (or **Refresh book info** in the book's `⋯` menu)
 API (`/api/…`, signed in): `GET catalog/search?q=`, `GET catalog/isbn/{isbn}`,
 `GET covers/{src}/{id}?size=S|M|L`, `GET books`, `POST books` (`{info}` from a catalog result or
 `{manual: {title, author, isbn}}`; `409 already_added` returns the existing book), `GET books/{id}`,
-`POST books/{id}/refresh`, `DELETE books/{id}`. `503 catalog_unavailable` means every catalog failed.
+`PUT books/{id}/current`, `POST books/{id}/refresh`, `DELETE books/{id}`. `503 catalog_unavailable` means every catalog failed.
 
 ## Capture
+Choose **Make current read** in a book’s options menu or select a book when you first open Capture.
+The selection follows your account across devices. Browsing and practice leave it in place.
+**Change** lets you capture in another book for one visit or make it your current read.
+The library response returns the pinned book in `continue`, or `null` when none is selected.
+
 `/capture` photographs a page and reads it, as taken (nothing cropped or painted out), into a digital page (`PageDoc`: blocks of styled text, like an ebook).
 Decoders are pluggable (`web/src/lib/capture/decoders/`, and `internal/decode` on the server):
 - **The free reader** (when `OPENROUTER_COMMUNITY_API_KEY` is set): the server's own OpenRouter key reads pages first, with Claude Haiku 5.5, up to 30 pages a reader a day (counted in `community_usage`), while the key's account keeps more than $0.10 of credit (asked at most once a minute; `internal/settings/community.go`). Readers who choose the phone in Settings never use it.
@@ -98,13 +103,13 @@ Add `PENQALAM_LIVE_HIGHLIGHTS=1` to the live test to check lifting.
 The OCR engine and English model are copied from `node_modules` into `web/static/ocr/<versions>/` at build time (`web/ocr.config.js`).
 They are served by Penqalam with permanent caching; nothing is fetched from a CDN, and the photo is not uploaded.
 
-Capture asks which book the page is from. A floating search finds a phrase on the page and selects it (`findPhrase` in `doc.ts`, `PageSearch.svelte`).
+A floating search finds a phrase on the page and selects it (`findPhrase` in `doc.ts`, `PageSearch.svelte`).
 
 ## Highlights
 Highlights are saved to the book as they're made, each with the page number read from the photo (editable) and which decoder read the page (`internal/highlights`).
 
 **Importing from Kindle** (in progress; `internal/kindle`): an Android app reads the reader's Kindle notebook on their own phone and sends only the books, their covers and the notes here. Kindle's cover replaces the catalogs' one; books that aren't on Kindle keep theirs. It is linked with a one-time code and gets a token that can import and nothing else; Amazon sign-ins never reach the server. Importing again adds only what's new, keeps edits made in Penqalam and doesn't bring back what was deleted.
-The server keeps only the highlight: no page photo and no page text. The open page (its text, photo and highlights) stays on the phone in IndexedDB until the reader takes a new photo or picks another book (`web/src/lib/capture/current.svelte.ts`), and is cleared on sign-out.
+The server keeps only the highlight: no page photo and no page text. The open page (its text, photo and highlights) stays on the phone in IndexedDB until the reader replaces it with a new photo (`web/src/lib/capture/current.svelte.ts`), and is cleared on sign-out.
 
 API (`/api/…`, signed in): `GET books/{id}/highlights` (sorted by page, then by time), `POST books/{id}/highlights` (`{text, pageNumber, engine, color?}` → 201; `color` is yellow, green, blue, pink, orange or purple, for a lifted highlight), `PATCH highlights/{id}` (`{text?, pageNumber?, note?}`), `DELETE highlights/{id}` (204).
 Text is 1–5,000 characters, the page number up to 20 and the note up to 5,000 (`400 invalid`). Another reader's book or highlight is `404 not_found`. Writes are limited to 120 per reader, refilled at 2 a second (`429`). Deleting a book deletes its highlights; `GET books` and `GET books/{id}` report `highlightCount`.

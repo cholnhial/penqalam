@@ -12,6 +12,7 @@
   import Copy from '@lucide/svelte/icons/copy'
   import Check from '@lucide/svelte/icons/check'
   import NotebookPen from '@lucide/svelte/icons/notebook-pen'
+  import BookOpen from '@lucide/svelte/icons/book-open'
   import Brain from '@lucide/svelte/icons/brain'
   import FileText from '@lucide/svelte/icons/file-text'
   import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet'
@@ -22,7 +23,8 @@
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu'
   import * as AlertDialog from '$lib/components/ui/alert-dialog'
   import { ApiError, errorMessage } from '$lib/api'
-  import { byline, deleteBook, details, getBook, type Book } from '$lib/books'
+  import { byline, deleteBook, details, getBook, makeCurrent, type Book } from '$lib/books'
+  import { clearCurrent, current, loadCurrent } from '$lib/capture/current.svelte'
   import { refreshInfo, refreshing } from '$lib/refresh.svelte'
   import { deleteHighlight, listHighlights, pagesLabel, updateHighlight, type Highlight } from '$lib/highlights'
   import { getShelf, practiceLabel, reviewLine, toggleBook, type Shelf } from '$lib/review'
@@ -190,6 +192,22 @@
     }
   }
 
+  let pinning = $state(false)
+  async function pinBook() {
+    if (!book || book.current || pinning) return
+    const target = book
+    pinning = true
+    try {
+      await makeCurrent(target.id)
+      if (book?.id === target.id) book.current = true
+      toast.success(`Now reading “${target.title}”.`)
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      pinning = false
+    }
+  }
+
   async function refresh() {
     if (!book) return
     const fresh = await refreshInfo(book)
@@ -198,10 +216,13 @@
 
   async function remove() {
     if (!book || deleting) return
+    const target = book
     deleting = true
     try {
-      await deleteBook(book.id)
-      toast(`Deleted "${book.title}".`)
+      await deleteBook(target.id)
+      await loadCurrent()
+      if (current.page?.bookId === target.id) await clearCurrent()
+      toast(`Deleted "${target.title}".`)
       confirmDelete = false
       await goto('/library')
     } catch (e) {
@@ -229,7 +250,14 @@
           </Button>
         {/snippet}
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" class="w-52">
+      <DropdownMenu.Content align="end" class="w-52 max-md:[&_[role^=menuitem]]:min-h-11">
+        {#if book.current}
+          <DropdownMenu.Item disabled><Check class="size-4" /> Currently reading</DropdownMenu.Item>
+        {:else}
+          <DropdownMenu.Item onSelect={pinBook} disabled={pinning}>
+            <BookOpen class="size-4" /> Make current read
+          </DropdownMenu.Item>
+        {/if}
         <DropdownMenu.Item onSelect={refresh} disabled={refreshing.has(book.id)}>
           <RefreshCw class="size-4" /> Refresh book info
         </DropdownMenu.Item>
@@ -286,6 +314,11 @@
       {#if book.subtitle}<p class="mt-1 font-serif text-lg text-muted-foreground">{book.subtitle}</p>{/if}
       {#if book.authors.length}<p class="mt-3 text-base">{byline(book.authors)}</p>{/if}
       {#if details(book)}<p class="mt-1 text-sm text-muted-foreground">{details(book)}</p>{/if}
+      {#if book.current}
+        <p class="mt-2 flex items-center gap-2 text-sm font-medium text-muted-foreground">
+          <BookOpen class="size-4" /> Currently reading
+        </p>
+      {/if}
       {#if reviewLine(status, count, shelf?.preparing ?? false)}
         <a href="/review/books" class="mt-1 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-primary underline-offset-4 hover:underline" data-testid="review-line">
           <Brain class="size-4 shrink-0" />{reviewLine(status, count, shelf?.preparing ?? false)}
@@ -311,7 +344,7 @@
         {highlights(count)}
       </h2>
       {#if count > 0}
-        <Button href="/capture?book={book.id}" variant="ghost" class="-mr-3 h-10 gap-2 px-3">
+        <Button href="/capture?book={book.id}" variant="ghost" class="-mr-3 h-11 gap-2 px-3">
           <Camera class="size-4" /> Capture a page
         </Button>
       {/if}

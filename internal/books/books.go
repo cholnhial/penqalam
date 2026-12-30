@@ -54,6 +54,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/books", user(s.handleList))
 	mux.HandleFunc("POST /api/books", write(s.handleAdd))
 	mux.HandleFunc("GET /api/books/{id}", user(s.handleGet))
+	mux.HandleFunc("PUT /api/books/{id}/current", write(s.handleCurrent))
 	mux.HandleFunc("POST /api/books/{id}/refresh", write(s.handleRefresh))
 	mux.HandleFunc("DELETE /api/books/{id}", write(s.handleDelete))
 }
@@ -176,8 +177,11 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cont *Book
-	if len(books) > 0 && books[0].LastOpenedAt > 0 {
-		cont = &books[0]
+	for i := range books {
+		if books[i].Current {
+			cont = &books[i]
+			break
+		}
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"books": books, "continue": cont})
 }
@@ -282,7 +286,25 @@ func (s *Service) bookFromPath(w http.ResponseWriter, r *http.Request) (*Book, b
 	return b, true
 }
 
-// handleGet returns a book and records that it was opened (for the Library's Continue card).
+func (s *Service) handleCurrent(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err == nil {
+		err = s.store.makeCurrent(r.Context(), auth.UserFrom(r.Context()).ID, id)
+	} else {
+		err = errNotFound
+	}
+	if errors.Is(err, errNotFound) {
+		httpx.Error(w, http.StatusNotFound, "not_found", "This book isn't in your library.")
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, "books: make current", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleGet records browsing history for the library's sort order.
 func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
 	b, ok := s.bookFromPath(w, r)
 	if !ok {
