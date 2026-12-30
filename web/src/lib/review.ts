@@ -2,7 +2,7 @@
 // The server picks and marks (internal/review); this is its API, today's session as plain data,
 // and the answer being written, which survives a reload.
 import { api, ApiError } from './api'
-import { fold, queryWords } from './marks'
+import { findBooks } from './books'
 
 export type Mark = 'missed' | 'partly' | 'got_it'
 
@@ -191,15 +191,6 @@ export function reviewLine(s: BookStatus | undefined, highlightCount: number, pr
 }
 
 type Listed = { id: number; title: string; authors: string[]; highlightCount: number }
-
-/** The books whose title or author has every word of q. */
-export function findBooks<B extends Listed>(books: B[], q: string): B[] {
-  const words = queryWords(q)
-  return books.filter((b) => {
-    const text = fold([b.title, ...b.authors].join(' '))
-    return words.every((w) => text.includes(w))
-  })
-}
 
 /** Books being learned, by title, then the others that have highlights, in the Library's order. */
 export function sections<B extends Listed>(books: B[], learning: number[], q: string): { learning: B[]; others: B[] } {

@@ -1,6 +1,7 @@
 // Books in the user's library, and lookups in the public book catalogs. Every request goes
 // through the Penqalam server; the browser never talks to Open Library or Google directly.
 import { api, ApiError } from './api'
+import { fold, queryWords } from './marks'
 
 /** What a catalog knows about one edition (a search or ISBN result, not yet in the library). */
 export type Info = {
@@ -40,6 +41,17 @@ export type Book = {
 export type ManualBook = { title: string; author?: string; isbn?: string }
 
 export const listBooks = () => api<{ books: Book[]; continue: Book | null }>('GET', '/books')
+
+/** Match every word against the title and all authors, preserving shelf order. */
+export function findBooks<B extends Pick<Book, 'title' | 'authors'>>(books: B[], q: string): B[] {
+  const words = queryWords(q)
+  if (!words.length) return books
+  return books.filter((b) => {
+    const text = fold([b.title, ...b.authors].join(' '))
+    return words.every((w) => text.includes(w))
+  })
+}
+
 export const makeCurrent = (id: number) => api<void>('PUT', `/books/${id}/current`)
 export const getBook = (id: number) => api<{ book: Book }>('GET', `/books/${id}`).then((r) => r.book)
 export const refreshBook = (id: number) =>
